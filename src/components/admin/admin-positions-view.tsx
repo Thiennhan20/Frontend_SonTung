@@ -1,4 +1,15 @@
-import { Building2, Check, MapPin, Pencil, Plus, Search, Users, X } from 'lucide-react-native';
+import {
+  Building2,
+  Check,
+  Factory as FactoryIcon,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -18,7 +29,7 @@ import { AnimatedPressable } from '@/components/animated-pressable';
 import { BrandLogo } from '@/components/brand-logo';
 import { getPositionMembers } from '@/core/rules/org-rules';
 import { useAppStore } from '@/core/stores/app-store';
-import { WorkPosition } from '@/core/types';
+import { Factory, WorkPosition } from '@/core/types';
 import { useAppTheme } from '@/theme/theme-context';
 import { haptics } from '@/utils/haptics';
 
@@ -30,7 +41,7 @@ function PositionFormModalInner({
   onClose: () => void;
 }) {
   const { colors } = useAppTheme();
-  const { createPosition, updatePosition } = useAppStore();
+  const { state, createPosition, updatePosition } = useAppStore();
   const insets = useSafeAreaInsets();
 
   const [code, setCode] = useState(editingPos?.code ?? '');
@@ -38,6 +49,7 @@ function PositionFormModalInner({
   const [department, setDepartment] = useState(editingPos?.department ?? '');
   const [location, setLocation] = useState(editingPos?.location ?? '');
   const [description, setDescription] = useState(editingPos?.description ?? '');
+  const [factoryId, setFactoryId] = useState<string | null>(editingPos?.factoryId ?? null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,8 +58,8 @@ function PositionFormModalInner({
     setError('');
     setSubmitting(true);
     const res = editingPos
-      ? await updatePosition(editingPos.id, { code, name, department, location, description })
-      : await createPosition({ code, name, department, location, description });
+      ? await updatePosition(editingPos.id, { code, name, department, location, description, factoryId })
+      : await createPosition({ code, name, department, location, description, factoryId });
     setSubmitting(false);
     if (!res.ok) {
       haptics.error();
@@ -109,6 +121,31 @@ function PositionFormModalInner({
             { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text },
           ]}
         />
+
+        <Text style={[styles.label, { color: colors.text }]}>Thuộc Nhà máy</Text>
+        <View style={styles.chipWrap}>
+          {[{ id: null as string | null, name: 'Chưa gắn nhà máy', isActive: true }, ...state.factories]
+            .filter((fac) => fac.isActive || fac.id === factoryId)
+            .map((fac) => {
+              const active = fac.id === factoryId;
+              return (
+                <AnimatedPressable
+                  key={fac.id ?? 'none'}
+                  onPress={() => setFactoryId(fac.id)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? colors.navy : colors.surface,
+                      borderColor: active ? colors.navy : colors.surfaceBorder,
+                    },
+                  ]}>
+                  <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>
+                    {fac.name}
+                  </Text>
+                </AnimatedPressable>
+              );
+            })}
+        </View>
 
         <Text style={[styles.label, { color: colors.text }]}>Thuộc Xưởng / Khối bộ phận *</Text>
         <TextInput
@@ -366,6 +403,206 @@ function BatchAssignMembersModalInner({
   );
 }
 
+function FactoryManagerModalInner({ onClose }: { onClose: () => void }) {
+  const { colors } = useAppTheme();
+  const { state, createFactory, updateFactory, deleteFactory } = useAppStore();
+  const positions = state.positions;
+  const insets = useSafeAreaInsets();
+
+  const [editing, setEditing] = useState<Factory | null>(null);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [unitName, setUnitName] = useState('');
+  const [address, setAddress] = useState('');
+  const [isActive, setIsActive] = useState(true);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const fillForm = (fac: Factory | null) => {
+    setEditing(fac);
+    setCode(fac?.code ?? '');
+    setName(fac?.name ?? '');
+    setUnitName(fac?.unitName ?? '');
+    setAddress(fac?.address ?? '');
+    setIsActive(fac?.isActive ?? true);
+    setError('');
+  };
+
+  const positionCount = (factoryId: string) => positions.filter((p) => p.factoryId === factoryId).length;
+
+  const handleSave = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
+    const input = { code, name, unitName, address, isActive };
+    const res = editing ? await updateFactory(editing.id, input) : await createFactory(input);
+    setSubmitting(false);
+    if (!res.ok) {
+      haptics.error();
+      setError(res.message);
+      return;
+    }
+    haptics.success();
+    fillForm(null);
+  };
+
+  const handleDelete = async (fac: Factory) => {
+    const res = await deleteFactory(fac.id);
+    if (res.ok) {
+      haptics.success();
+      if (editing?.id === fac.id) fillForm(null);
+    } else {
+      haptics.error();
+    }
+  };
+
+  const inputStyle = [
+    styles.input,
+    { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text },
+  ];
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={[styles.modalScreen, { backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.modalHeader,
+          { paddingTop: insets.top + 10, backgroundColor: colors.surface, borderBottomColor: colors.surfaceBorder },
+        ]}>
+        <View style={styles.modalBrand}>
+          <BrandLogo size={26} />
+          <Text style={[styles.modalTitle, { color: colors.text }]}>Nhà máy / Đơn vị</Text>
+        </View>
+        <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
+          <X size={20} color={colors.text} />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.modalBody, { paddingBottom: insets.bottom + 24 }]}>
+        <Text style={[styles.pickerSub, { color: colors.textSecondary }]}>
+          Cấp tổ chức: Đơn vị → Nhà máy → Bộ phận / Xưởng → Chuyền / Vị trí. Gắn vị trí vào nhà máy ở
+          màn hình Sửa vị trí.
+        </Text>
+
+        {state.factories.length === 0 ? (
+          <Text style={[styles.noMembers, { color: colors.textMuted }]}>Chưa có nhà máy nào.</Text>
+        ) : (
+          <View style={[styles.pickerList, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+            {state.factories.map((fac, idx) => (
+              <View
+                key={fac.id}
+                style={[
+                  styles.pickerRow,
+                  idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.surfaceBorder },
+                  editing?.id === fac.id && { backgroundColor: colors.navySoft },
+                ]}>
+                <View style={styles.pickerTextCol}>
+                  <Text style={[styles.pickerName, { color: colors.text }]}>
+                    {fac.code} · {fac.name}
+                    {fac.isActive ? '' : ' (Tạm ngưng)'}
+                  </Text>
+                  <Text style={[styles.pickerSub, { color: colors.textSecondary }]}>
+                    {[fac.unitName, fac.address].filter(Boolean).join(' · ') || 'Chưa ghi đơn vị'} ·{' '}
+                    {positionCount(fac.id)} vị trí
+                  </Text>
+                </View>
+                <AnimatedPressable
+                  onPress={() => fillForm(fac)}
+                  style={[styles.editBtn, { backgroundColor: colors.surfaceElevated }]}>
+                  <Pencil size={14} color={colors.accent} />
+                </AnimatedPressable>
+                <AnimatedPressable
+                  onPress={() => handleDelete(fac)}
+                  style={[styles.editBtn, { backgroundColor: colors.surfaceElevated }]}>
+                  <Trash2 size={14} color={colors.dangerText} />
+                </AnimatedPressable>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <Text style={[styles.label, { color: colors.text, marginTop: 12 }]}>
+          {editing ? `Sửa nhà máy · ${editing.code}` : 'Thêm nhà máy mới'}
+        </Text>
+        <TextInput
+          value={code}
+          onChangeText={setCode}
+          autoCapitalize="characters"
+          placeholder="Mã nhà máy * (VD: NM1)"
+          placeholderTextColor={colors.textMuted}
+          style={inputStyle}
+        />
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="Tên nhà máy * (VD: Nhà máy May Sơn Tùng 1)"
+          placeholderTextColor={colors.textMuted}
+          style={inputStyle}
+        />
+        <TextInput
+          value={unitName}
+          onChangeText={setUnitName}
+          placeholder="Thuộc đơn vị / công ty"
+          placeholderTextColor={colors.textMuted}
+          style={inputStyle}
+        />
+        <TextInput
+          value={address}
+          onChangeText={setAddress}
+          placeholder="Địa chỉ"
+          placeholderTextColor={colors.textMuted}
+          style={inputStyle}
+        />
+        {editing ? (
+          <View style={styles.chipWrap}>
+            {[
+              { v: true, l: 'Đang hoạt động' },
+              { v: false, l: 'Tạm ngưng' },
+            ].map((opt) => {
+              const active = isActive === opt.v;
+              return (
+                <AnimatedPressable
+                  key={opt.l}
+                  onPress={() => setIsActive(opt.v)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? colors.navy : colors.surface,
+                      borderColor: active ? colors.navy : colors.surfaceBorder,
+                    },
+                  ]}>
+                  <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>{opt.l}</Text>
+                </AnimatedPressable>
+              );
+            })}
+          </View>
+        ) : null}
+        {error ? <Text style={[styles.errText, { color: colors.dangerText }]}>{error}</Text> : null}
+      </ScrollView>
+
+      <View
+        style={[
+          styles.modalFooter,
+          { paddingBottom: Math.max(14, insets.bottom), backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder },
+        ]}>
+        <AnimatedPressable
+          onPress={() => (editing ? fillForm(null) : onClose())}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+          <Text style={styles.footerBtnText}>{editing ? 'Bỏ sửa' : 'Đóng'}</Text>
+        </AnimatedPressable>
+        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+          <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>
+            {editing ? 'Lưu nhà máy' : 'Thêm nhà máy'}
+          </Text>
+        </AnimatedPressable>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
 export function AdminPositionsView() {
   const { colors, isDark } = useAppTheme();
   const { state } = useAppStore();
@@ -373,6 +610,15 @@ export function AdminPositionsView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingPos, setEditingPos] = useState<WorkPosition | null>(null);
   const [assignPosTarget, setAssignPosTarget] = useState<WorkPosition | null>(null);
+  const [factoryManagerOpen, setFactoryManagerOpen] = useState(false);
+  /** 'all' = tất cả, 'none' = chưa gắn nhà máy, còn lại = id nhà máy */
+  const [factoryFilter, setFactoryFilter] = useState<string>('all');
+
+  const visiblePositions = useMemo(() => {
+    if (factoryFilter === 'all') return state.positions;
+    if (factoryFilter === 'none') return state.positions.filter((p) => !p.factoryId);
+    return state.positions.filter((p) => p.factoryId === factoryFilter);
+  }, [state.positions, factoryFilter]);
 
   const membersByPosId = useMemo(() => {
     const map: Record<string, ReturnType<typeof getPositionMembers>> = {};
@@ -418,6 +664,15 @@ export function AdminPositionsView() {
                 <Text style={[styles.posName, { color: colors.text }]}>{pos.name}</Text>
               </View>
 
+              {pos.factoryName ? (
+                <View style={styles.metaRow}>
+                  <FactoryIcon size={13} color={colors.textMuted} />
+                  <Text style={[styles.metaText, { color: colors.textSecondary }]}>
+                    {pos.factoryName}
+                    {pos.unitName ? ` · ${pos.unitName}` : ''}
+                  </Text>
+                </View>
+              ) : null}
               <View style={styles.metaRow}>
                 <Building2 size={13} color={colors.textMuted} />
                 <Text style={[styles.metaText, { color: colors.textSecondary }]}>
@@ -499,7 +754,7 @@ export function AdminPositionsView() {
       <View style={styles.stickyControls}>
         <View style={styles.topRow}>
           <Text style={[styles.countHint, { color: colors.textSecondary }]}>
-            {state.positions.length} Vị trí công việc · Bấm vào vị trí để gán nhiều nhân viên
+            {visiblePositions.length} Vị trí công việc · Bấm vào vị trí để gán nhiều nhân viên
           </Text>
           <AnimatedPressable
             onPress={() => {
@@ -511,10 +766,41 @@ export function AdminPositionsView() {
             <Text style={[styles.addBtnText, { color: colors.onNavy }]}>Tạo vị trí</Text>
           </AnimatedPressable>
         </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          <AnimatedPressable
+            onPress={() => setFactoryManagerOpen(true)}
+            style={[styles.chip, styles.factoryBtn, { backgroundColor: colors.navySoft, borderColor: colors.accent }]}>
+            <FactoryIcon size={14} color={colors.accent} />
+            <Text style={[styles.chipText, { color: colors.onSoftNavy }]}>
+              Nhà máy ({state.factories.length})
+            </Text>
+          </AnimatedPressable>
+          {[
+            { id: 'all', name: 'Tất cả' },
+            ...state.factories.map((fac) => ({ id: fac.id, name: fac.name })),
+            ...(state.factories.length ? [{ id: 'none', name: 'Chưa gắn nhà máy' }] : []),
+          ].map((opt) => {
+            const active = factoryFilter === opt.id;
+            return (
+              <AnimatedPressable
+                key={opt.id}
+                onPress={() => setFactoryFilter(opt.id)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: active ? colors.navy : colors.surface,
+                    borderColor: active ? colors.navy : colors.surfaceBorder,
+                  },
+                ]}>
+                <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>{opt.name}</Text>
+              </AnimatedPressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <FlatList
-        data={state.positions}
+        data={visiblePositions}
         keyExtractor={keyExtractor}
         renderItem={renderPositionItem}
         contentContainerStyle={styles.listContent}
@@ -532,6 +818,13 @@ export function AdminPositionsView() {
             onClose={() => setFormOpen(false)}
           />
         ) : null}
+      </Modal>
+
+      <Modal
+        visible={factoryManagerOpen}
+        animationType="slide"
+        onRequestClose={() => setFactoryManagerOpen(false)}>
+        {factoryManagerOpen ? <FactoryManagerModalInner onClose={() => setFactoryManagerOpen(false)} /> : null}
       </Modal>
 
       <Modal
@@ -558,6 +851,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 10,
+    gap: 10,
+  },
+  filterRow: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  factoryBtn: {
+    flexDirection: 'row',
+    gap: 6,
   },
   listContent: {
     paddingHorizontal: 16,
