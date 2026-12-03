@@ -1,6 +1,8 @@
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import {
+  addNotificationReceivedListener,
+  addNotificationResponseReceivedListener,
   type AndroidImportance,
   getExpoPushTokenAsync,
   getPermissionsAsync,
@@ -27,6 +29,24 @@ export function ensureNotificationHandlerConfigured() {
     });
   } catch {
     // Bỏ qua nếu thiết bị/runtime không hỗ trợ handler
+  }
+}
+
+/**
+ * Gọi `onNotify` mỗi khi có thông báo đẩy về máy (app đang mở) hoặc người dùng bấm vào thông báo.
+ * Trả về hàm hủy đăng ký. Trên web / thiết bị không hỗ trợ thì không làm gì.
+ */
+export function subscribeToIncomingNotifications(onNotify: () => void): () => void {
+  if (Platform.OS === 'web') return () => {};
+  try {
+    const received = addNotificationReceivedListener(() => onNotify());
+    const response = addNotificationResponseReceivedListener(() => onNotify());
+    return () => {
+      received.remove();
+      response.remove();
+    };
+  } catch {
+    return () => {};
   }
 }
 
