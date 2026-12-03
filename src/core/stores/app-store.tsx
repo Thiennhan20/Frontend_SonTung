@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { ApiError, registerApiAuthHooks } from '@/core/api/client';
 import {
@@ -26,7 +26,10 @@ import {
 } from '@/core/api/endpoints';
 import { clearAuthToken, getAuthToken, setAuthToken } from '@/core/api/token-storage';
 import { formatIsoDate } from '@/core/data/seed';
-import { registerForPushTokenSafe } from '@/core/notifications/push';
+import {
+  registerForPushTokenSafe,
+  subscribeToIncomingNotifications,
+} from '@/core/notifications/push';
 import { storage } from '@/core/storage';
 import { ToastTone, useToastActions } from '@/core/stores/toast-context';
 import {
@@ -45,6 +48,8 @@ import {
 } from '@/core/types';
 
 const THEME_STORAGE_KEY = 'sontung_theme_pref_v1';
+/** Chu kỳ tự kiểm tra thông báo chưa đọc khi app đang mở. */
+const NOTIFICATION_POLL_MS = 60_000;
 
 export type { ToastMessage, ToastTone } from '@/core/stores/toast-context';
 export type MealSubTab = 'order' | 'qr' | 'scanner' | 'report';
@@ -451,6 +456,47 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     });
     return () => {
       active = false;
+    };
+  }, [state.session?.employeeCode, state.mustChangePassword]);
+
+  // Tự cập nhật số thông báo chưa đọc khi app đang mở: lúc quay lại app,
+  // khi có thông báo đẩy về máy, và định kỳ mỗi 60 giây (chỉ khi app ở tiền cảnh).
+  useEffect(() => {
+    const empCode = state.session?.employeeCode;
+    if (!empCode || state.mustChangePassword) return;
+    let active = true;
+    let inFlight = false;
+    const refreshUnread = () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      portalApi
+        .getMyNotifications(true)
+        .then((res) => {
+          if (!active) return;
+          const count = Math.max(0, Number(res.unreadCount ?? 0));
+          setState((prev) =>
+            prev.unreadNotificationCount === count ? prev : { ...prev, unreadNotificationCount: count }
+          );
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') refreshUnread();
+    }, NOTIFICATION_POLL_MS);
+    const appStateSub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') refreshUnread();
+    });
+    const unsubscribePush = subscribeToIncomingNotifications(refreshUnread);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      appStateSub.remove();
+      unsubscribePush();
     };
   }, [state.session?.employeeCode, state.mustChangePassword]);
 
