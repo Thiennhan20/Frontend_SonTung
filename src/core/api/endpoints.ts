@@ -41,6 +41,7 @@ import {
   UserNotification,
   UserRole,
   WorkPosition,
+  Factory,
 } from '@/core/types';
 
 // ---------- Backend DTO shapes & normalizers ----------
@@ -239,6 +240,7 @@ export interface BootstrapResponse {
   roleLabel: string;
   employees: ApiEmployeeLite[];
   positions: WorkPosition[];
+  factories?: Factory[];
   departments?: string[];
   jobTitles: JobTitle[];
   assignments: ApiAssignmentDto[];
@@ -305,6 +307,15 @@ export interface MealReportResponse {
 }
 
 // ---------- Endpoints ----------
+
+export interface FactoryInput {
+  code: string;
+  name: string;
+  unitName?: string;
+  address?: string;
+  description?: string;
+  isActive?: boolean;
+}
 
 export const portalApi = {
   // System
@@ -577,6 +588,7 @@ export const portalApi = {
     employeeCodes: string[];
     transferType?: TransferType;
     toPositionId?: string;
+    toFactoryId?: string;
     toDepartment?: string;
     toPositionName?: string;
     toTitleId?: string;
@@ -676,6 +688,26 @@ export const portalApi = {
       message: string;
     }>('DELETE', `/admin/assignments/${encodeURIComponent(assignmentId)}`),
 
+  // Nhà máy / Đơn vị
+  getFactories: () =>
+    apiRequest<{ ok: true; factories: (Factory & { positionCount: number; memberCount: number })[] }>(
+      'GET',
+      '/admin/factories'
+    ),
+  createFactory: (payload: FactoryInput) =>
+    apiRequest<{ ok: true; factory: Factory; message: string }>('POST', '/admin/factories', payload),
+  updateFactory: (factoryId: string, payload: FactoryInput) =>
+    apiRequest<{ ok: true; factory: Factory; message: string }>(
+      'PUT',
+      `/admin/factories/${encodeURIComponent(factoryId)}`,
+      payload
+    ),
+  deleteFactory: (factoryId: string) =>
+    apiRequest<{ ok: true; message: string }>(
+      'DELETE',
+      `/admin/factories/${encodeURIComponent(factoryId)}`
+    ),
+
   createPosition: (payload: {
     code: string;
     name: string;
@@ -683,6 +715,7 @@ export const portalApi = {
     location: string;
     description: string;
     isActive?: boolean;
+    factoryId?: string | null;
   }) =>
     apiRequest<{ ok: true; position: WorkPosition; message: string }>(
       'POST',
@@ -699,6 +732,7 @@ export const portalApi = {
       location: string;
       description: string;
       isActive?: boolean;
+      factoryId?: string | null;
     }
   ) =>
     apiRequest<{ ok: true; position: WorkPosition; message: string }>(

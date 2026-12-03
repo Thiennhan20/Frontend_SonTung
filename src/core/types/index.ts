@@ -24,6 +24,21 @@ export interface WorkPosition {
   location: string;
   description: string;
   isActive: boolean;
+  /** Nhà máy chứa vị trí (null = chưa gắn) */
+  factoryId?: string | null;
+  factoryName?: string;
+  unitName?: string;
+}
+
+/** Nhà máy, thuộc một Đơn vị (unitName). Cấp tổ chức: Đơn vị → Nhà máy → Bộ phận → Chuyền / Vị trí */
+export interface Factory {
+  id: string;
+  code: string;
+  name: string;
+  unitName: string;
+  address: string;
+  description: string;
+  isActive: boolean;
 }
 
 export interface JobTitle {
@@ -315,6 +330,7 @@ export interface PortalState {
   bypassTimeLock: boolean;
   employees: Employee[];
   positions: WorkPosition[];
+  factories: Factory[];
   departments: string[];
   jobTitles: JobTitle[];
   assignments: EmployeeAssignment[];
@@ -337,6 +353,8 @@ export interface EmployeeTransfer {
   employeeCode: string;
   employeeName: string;
   transferType: TransferType;
+  fromFactory?: string;
+  toFactory?: string;
   fromDepartment: string;
   fromPositionId?: string | null;
   fromPositionName: string;
@@ -355,7 +373,7 @@ export interface EmployeeTransfer {
 }
 
 export type AnnouncementCategory = 'general' | 'urgent' | 'payslip' | 'production' | 'ot';
-export type NotificationTargetType = 'all' | 'workers' | 'department' | 'employees';
+export type NotificationTargetType = 'all' | 'workers' | 'department' | 'factory' | 'employees';
 
 export interface UserNotification {
   id: string;

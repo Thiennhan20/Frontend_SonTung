@@ -18,6 +18,7 @@ import {
 } from '@/core/api/config';
 import {
   BootstrapResponse,
+  type FactoryInput,
   flattenAssignments,
   mapApiAssignment,
   mapApiEmployee,
@@ -96,6 +97,7 @@ function createEmptyState(themePreference: ThemePreference = 'system'): PortalSt
     bypassTimeLock: false,
     employees: [],
     positions: [],
+    factories: [],
     departments: [],
     jobTitles: [],
     assignments: [],
@@ -156,6 +158,7 @@ function mapBootstrapToState(
     bypassTimeLock: boot.settings?.bypassTimeLock ?? false,
     employees,
     positions: boot.positions,
+    factories: boot.factories ?? [],
     departments,
     jobTitles: boot.jobTitles,
     assignments: flatAssignments,
@@ -372,6 +375,7 @@ interface AppStoreContextValue {
     employeeCodes: string[];
     transferType?: TransferType;
     toPositionId?: string;
+    toFactoryId?: string;
     toDepartment?: string;
     toPositionName?: string;
     toTitleId?: string;
@@ -395,12 +399,23 @@ interface AppStoreContextValue {
     department: string;
     location: string;
     description: string;
+    factoryId?: string | null;
   }) => Promise<ActionResult>;
   updatePosition: (
     positionId: string,
-    input: { code: string; name: string; department: string; location: string; description: string }
+    input: {
+      code: string;
+      name: string;
+      department: string;
+      location: string;
+      description: string;
+      factoryId?: string | null;
+    }
   ) => Promise<ActionResult>;
   deletePosition: (positionId: string) => Promise<ActionResult>;
+  createFactory: (input: FactoryInput) => Promise<ActionResult>;
+  updateFactory: (factoryId: string, input: FactoryInput) => Promise<ActionResult>;
+  deleteFactory: (factoryId: string) => Promise<ActionResult>;
   assignEmployeesToPosition: (
     positionId: string,
     selectedCodes: string[],
@@ -1233,6 +1248,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       employeeCodes: string[];
       transferType?: TransferType;
       toPositionId?: string;
+      toFactoryId?: string;
       toDepartment?: string;
       toPositionName?: string;
       toTitleId?: string;
@@ -1324,6 +1340,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       department: string;
       location: string;
       description: string;
+      factoryId?: string | null;
     }): Promise<ActionResult> => {
       try {
         const res = await portalApi.createPosition(input);
@@ -1340,7 +1357,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const updatePosition = useCallback(
     async (
       positionId: string,
-      input: { code: string; name: string; department: string; location: string; description: string }
+      input: {
+        code: string;
+        name: string;
+        department: string;
+        location: string;
+        description: string;
+        factoryId?: string | null;
+      }
     ): Promise<ActionResult> => {
       try {
         const res = await portalApi.updatePosition(positionId, input);
@@ -1364,6 +1388,50 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         const r = errMsg(err, 'Không thể xóa vị trí.');
         showToast('Xóa vị trí thất bại', 'warning', r.message);
+        return r;
+      }
+    },
+    [refreshBootstrap, showToast]
+  );
+
+  const createFactory = useCallback(
+    async (input: FactoryInput): Promise<ActionResult> => {
+      try {
+        const res = await portalApi.createFactory(input);
+        await refreshBootstrap(true);
+        showToast(res.message, 'success');
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return errMsg(err, 'Không thể thêm nhà máy.');
+      }
+    },
+    [refreshBootstrap, showToast]
+  );
+
+  const updateFactory = useCallback(
+    async (factoryId: string, input: FactoryInput): Promise<ActionResult> => {
+      try {
+        const res = await portalApi.updateFactory(factoryId, input);
+        await refreshBootstrap(true);
+        showToast(res.message, 'success');
+        return { ok: true, message: res.message };
+      } catch (err) {
+        return errMsg(err, 'Không thể cập nhật nhà máy.');
+      }
+    },
+    [refreshBootstrap, showToast]
+  );
+
+  const deleteFactory = useCallback(
+    async (factoryId: string): Promise<ActionResult> => {
+      try {
+        const res = await portalApi.deleteFactory(factoryId);
+        await refreshBootstrap(true);
+        showToast(res.message, 'warning');
+        return { ok: true, message: res.message };
+      } catch (err) {
+        const r = errMsg(err, 'Không thể xóa nhà máy.');
+        showToast('Xóa nhà máy thất bại', 'warning', r.message);
         return r;
       }
     },
@@ -1500,6 +1568,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       createPosition,
       updatePosition,
       deletePosition,
+      createFactory,
+      updateFactory,
+      deleteFactory,
       assignEmployeesToPosition,
       createJobTitle,
       deleteJobTitle,
@@ -1559,6 +1630,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       createPosition,
       updatePosition,
       deletePosition,
+      createFactory,
+      updateFactory,
+      deleteFactory,
       assignEmployeesToPosition,
       createJobTitle,
       deleteJobTitle,

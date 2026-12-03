@@ -60,13 +60,21 @@ function EmployeeTransferModalInner({
   const { state, transferEmployees } = useAppStore();
   const insets = useSafeAreaInsets();
 
+  /** '' = không giới hạn nhà máy */
+  const [selectedFactoryId, setSelectedFactoryId] = useState('');
+  const activeFactories = useMemo(() => state.factories.filter((f) => f.isActive), [state.factories]);
+  const factoryPositions = useMemo(
+    () => (selectedFactoryId ? state.positions.filter((p) => p.factoryId === selectedFactoryId) : state.positions),
+    [state.positions, selectedFactoryId]
+  );
+
   const departments = useMemo(() => {
-    const set = new Set<string>(state.departments);
-    state.positions.forEach((p) => {
+    const set = new Set<string>(selectedFactoryId ? [] : state.departments);
+    factoryPositions.forEach((p) => {
       if (p.department) set.add(p.department);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [state.departments, state.positions]);
+  }, [state.departments, factoryPositions, selectedFactoryId]);
 
   const [selectedCodes, setSelectedCodes] = useState<string[]>(() =>
     initialEmployee ? [initialEmployee.code] : []
@@ -85,11 +93,11 @@ function EmployeeTransferModalInner({
   const activeDept = customDept.trim() || selectedDept;
 
   const deptPositions = useMemo(() => {
-    if (!activeDept) return state.positions;
-    return state.positions.filter(
+    if (!activeDept) return factoryPositions;
+    return factoryPositions.filter(
       (p) => p.department.trim().toLowerCase() === activeDept.trim().toLowerCase()
     );
-  }, [state.positions, activeDept]);
+  }, [factoryPositions, activeDept]);
 
   const activeEmployees = useMemo(() => {
     const q = empSearch.trim().toLowerCase();
@@ -131,6 +139,7 @@ function EmployeeTransferModalInner({
       employeeCodes: selectedCodes,
       transferType,
       ...(chosenPos ? { toPositionId: chosenPos.id } : { toDepartment: activeDept }),
+      ...(selectedFactoryId ? { toFactoryId: selectedFactoryId } : {}),
       ...(selectedTitleId ? { toTitleId: selectedTitleId } : {}),
       makePrimary: true,
       effectiveDate: effectiveDate.trim() || state.serverToday,
@@ -218,7 +227,10 @@ function EmployeeTransferModalInner({
                   style={[styles.searchInput, { color: colors.text }]}
                 />
               </View>
-              <View style={[styles.pickerList, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <ScrollView
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                style={[styles.pickerList, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
                 {activeEmployees.slice(0, 40).map((emp) => {
                   const checked = selectedCodes.includes(emp.code);
                   return (
@@ -247,11 +259,44 @@ function EmployeeTransferModalInner({
                     </Pressable>
                   );
                 })}
+              </ScrollView>
+            </>
+          )}
+
+          {activeFactories.length > 0 && (
+            <>
+              <Text style={[styles.label, { color: colors.text }]}>3. Chọn Nhà máy đích</Text>
+              <View style={styles.chipRow}>
+                {[{ id: '', name: 'Không chọn nhà máy' }, ...activeFactories].map((fac) => {
+                  const active = selectedFactoryId === fac.id;
+                  return (
+                    <AnimatedPressable
+                      key={fac.id || 'none'}
+                      onPress={() => {
+                        setSelectedFactoryId(fac.id);
+                        setSelectedDept('');
+                        setSelectedPosId('');
+                      }}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? colors.navy : colors.surface,
+                          borderColor: active ? colors.navy : colors.surfaceBorder,
+                        },
+                      ]}>
+                      <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>
+                        {fac.name}
+                      </Text>
+                    </AnimatedPressable>
+                  );
+                })}
               </View>
             </>
           )}
 
-          <Text style={[styles.label, { color: colors.text }]}>3. Chọn Bộ phận đích *</Text>
+          <Text style={[styles.label, { color: colors.text }]}>
+            {activeFactories.length > 0 ? '4' : '3'}. Chọn Bộ phận đích *
+          </Text>
           <View style={styles.chipRow}>
             {departments.map((dept) => {
               const active = !customDept.trim() && selectedDept === dept;
@@ -438,7 +483,9 @@ export function AdminTransfersView() {
         t.employeeCode.toLowerCase().includes(kw) ||
         t.employeeName.toLowerCase().includes(kw) ||
         t.fromDepartment.toLowerCase().includes(kw) ||
-        t.toDepartment.toLowerCase().includes(kw)
+        t.toDepartment.toLowerCase().includes(kw) ||
+        (t.fromFactory ?? '').toLowerCase().includes(kw) ||
+        (t.toFactory ?? '').toLowerCase().includes(kw)
     );
   }, [transfers, q]);
 
@@ -502,8 +549,16 @@ export function AdminTransfersView() {
             <View style={styles.moveRow}>
               <ArrowRightLeft size={14} color={colors.accent} />
               <Text style={[styles.moveText, { color: colors.textSecondary }]}>
-                <Text style={{ fontWeight: '700' }}>{t.fromDepartment || 'Chưa rõ'}</Text> →{' '}
-                <Text style={{ fontWeight: '800', color: colors.accent }}>{t.toDepartment}</Text> ({t.toPositionName})
+                <Text style={{ fontWeight: '700' }}>
+                  {t.fromFactory ? `${t.fromFactory} · ` : ''}
+                  {t.fromDepartment || 'Chưa rõ'}
+                </Text>{' '}
+                →{' '}
+                <Text style={{ fontWeight: '800', color: colors.accent }}>
+                  {t.toFactory ? `${t.toFactory} · ` : ''}
+                  {t.toDepartment}
+                </Text>{' '}
+                ({t.toPositionName})
               </Text>
             </View>
             <Text style={[styles.metaText, { color: colors.textMuted }]}>
@@ -559,7 +614,7 @@ const styles = StyleSheet.create({
   input: { minHeight: 42, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, fontSize: 13.5, fontWeight: '600' },
   twoCol: { flexDirection: 'row', gap: 10 },
   col: { flex: 1, gap: 4 },
-  pickerList: { borderRadius: 12, borderWidth: 1, maxHeight: 220 },
+  pickerList: { borderRadius: 12, borderWidth: 1, maxHeight: 220, overflow: 'hidden' },
   pickerRow: { padding: 10, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 8 },
   pickerTitle: { fontSize: 13, fontWeight: '700' },
   pickerSub: { fontSize: 11.5, fontWeight: '500' },

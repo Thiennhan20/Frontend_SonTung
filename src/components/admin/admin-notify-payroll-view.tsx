@@ -53,6 +53,7 @@ export function AdminNotificationsView() {
   const [category, setCategory] = useState<AnnouncementCategory>('general');
   const [targetType, setTargetType] = useState<NotificationTargetType>('all');
   const [targetDept, setTargetDept] = useState('');
+  const [targetFactoryId, setTargetFactoryId] = useState('');
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
   const [isPinned, setIsPinned] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -90,6 +91,10 @@ export function AdminNotificationsView() {
       showToast('Vui lòng chọn Bộ phận nhận thông báo', 'warning');
       return;
     }
+    if (targetType === 'factory' && !targetFactoryId) {
+      showToast('Vui lòng chọn Nhà máy nhận thông báo', 'warning');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await portalApi.sendAnnouncement({
@@ -98,6 +103,7 @@ export function AdminNotificationsView() {
         category,
         targetType,
         ...(targetType === 'department' ? { targetValue: targetDept } : {}),
+        ...(targetType === 'factory' ? { targetValue: targetFactoryId } : {}),
         ...(targetType === 'employees' ? { targetEmployeeCodes: selectedCodes } : {}),
         isPinned,
         sendPush: true,
@@ -139,8 +145,9 @@ export function AdminNotificationsView() {
         <Text style={[styles.label, { color: colors.textSecondary }]}>Đối tượng nhận</Text>
         <View style={styles.chipRow}>
           {[
-            { k: 'all' as const, l: 'Toàn nhân viên' },
+            { k: 'all' as const, l: 'Toàn bộ nhân viên (mọi vị trí)' },
             { k: 'workers' as const, l: 'Chỉ Công nhân' },
+            ...(state.factories.length ? [{ k: 'factory' as const, l: 'Theo Nhà máy' }] : []),
             { k: 'department' as const, l: 'Theo Bộ phận' },
             { k: 'employees' as const, l: 'Chọn cá nhân' },
           ].map((opt) => {
@@ -158,6 +165,27 @@ export function AdminNotificationsView() {
             );
           })}
         </View>
+
+        {targetType === 'factory' && (
+          <View style={styles.chipRow}>
+            {state.factories
+              .filter((fac) => fac.isActive)
+              .map((fac) => {
+                const active = targetFactoryId === fac.id;
+                return (
+                  <AnimatedPressable
+                    key={fac.id}
+                    onPress={() => setTargetFactoryId(fac.id)}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: active ? colors.navySoft : colors.surfaceElevated, borderColor: active ? colors.accent : colors.surfaceBorder },
+                    ]}>
+                    <Text style={[styles.chipText, { color: active ? colors.onSoftNavy : colors.text }]}>{fac.name}</Text>
+                  </AnimatedPressable>
+                );
+              })}
+          </View>
+        )}
 
         {targetType === 'department' && (
           <View style={styles.chipRow}>
