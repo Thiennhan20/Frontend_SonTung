@@ -192,6 +192,27 @@ export default function HomeScreen() {
             )}
           </View>
 
+          {/* Thông tin đầy đủ của nhân viên đang đăng nhập */}
+          <View style={[styles.empInfoGrid, { borderColor: colors.surfaceBorder }]}>
+            {[
+              { k: 'Họ tên', v: currentEmployee?.name },
+              { k: 'Mã NV', v: empCode },
+              { k: 'Bộ phận', v: activeAssignment?.position.department || currentEmployee?.department },
+              { k: 'Chức vụ', v: activeAssignment?.title.name || currentEmployee?.title },
+              { k: 'Vị trí', v: activeAssignment?.position.name },
+              { k: 'Nhà máy', v: activeAssignment?.position.factoryName },
+            ]
+              .filter((row) => row.v)
+              .map((row) => (
+                <View key={row.k} style={styles.empInfoRow}>
+                  <Text style={[styles.empInfoKey, { color: colors.textMuted }]}>{row.k}</Text>
+                  <Text style={[styles.empInfoVal, { color: colors.text }]} numberOfLines={2}>
+                    {row.v}
+                  </Text>
+                </View>
+              ))}
+          </View>
+
           {activeAssignment ? (
             <AnimatedPressable
               onPress={() => setDetailTarget(activeAssignment)}
@@ -707,6 +728,17 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
+  empInfoGrid: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+    gap: 4,
+  },
+  empInfoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  empInfoKey: { width: 72, fontSize: 12, fontWeight: '700' },
+  empInfoVal: { flex: 1, fontSize: 13, fontWeight: '700' },
   posHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',

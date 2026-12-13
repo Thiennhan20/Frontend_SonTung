@@ -1023,6 +1023,17 @@ export const portalApi = {
     return apiRequest<{ ok: true; logs: ProductionLog[] }>('GET', `/production/logs${suffix}`);
   },
 
+  /** Bản demo: chọn đơn → Nhóm công đoạn → Công đoạn (danh mục JSON) rồi nhập số lượng */
+  createProductionLogByOperation: (payload: {
+    orderId: string;
+    groupCode: string;
+    operationCode: string;
+    workDate?: string;
+    quantity: number;
+    note?: string;
+  }) =>
+    apiRequest<{ ok: true; log: ProductionLog; message: string }>('POST', '/production/logs/by-operation', payload),
+
   createProductionLog: (payload: {
     orderId: string;
     orderOpId: string;
