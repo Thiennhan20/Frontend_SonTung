@@ -35,9 +35,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { BrandLogo } from '@/components/brand-logo';
+import { ComboSelect } from '@/components/production/combo-select';
 import { QrBadge } from '@/components/qr-badge';
 import { ApiError } from '@/core/api/client';
 import { portalApi } from '@/core/api/endpoints';
+import { getOperationGroups } from '@/core/data/operation-groups';
 import { useAppStore } from '@/core/stores/app-store';
 import {
   ProductionCategory,
@@ -103,73 +105,87 @@ export function WorkerLogProductionView({
   const { state, showToast } = useAppStore();
 
   const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | ProductionCategory>('all');
+  const [orderQuery, setOrderQuery] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
-  const [selectedOpId, setSelectedOpId] = useState<string>('');
+  const [groupCode, setGroupCode] = useState('');
+  const [operationCode, setOperationCode] = useState('');
   const [qtyText, setQtyText] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Đơn đang sản xuất, lọc theo loại May / Wash và ô tìm PS / mã đơn / mã hàng / khách hàng
   const activeOrders = useMemo(() => {
+    const q = orderQuery.trim().toLowerCase();
     return orders.filter((o) => {
       if (o.status !== 'in_progress') return false;
       if (orderTypeFilter !== 'all' && o.orderType !== orderTypeFilter) return false;
-      return true;
+      if (!q) return true;
+      return [o.orderCode, o.styleCode, o.customerName, o.colorSpec].some((v) => (v ?? '').toLowerCase().includes(q));
     });
-  }, [orders, orderTypeFilter]);
+  }, [orders, orderTypeFilter, orderQuery]);
 
   const activeOrder = useMemo(
     () => activeOrders.find((o) => o.id === selectedOrderId) ?? activeOrders[0] ?? null,
     [activeOrders, selectedOrderId]
   );
 
-  const selectedOp = useMemo(
-    () =>
-      activeOrder?.operations.find((op) => op.id === selectedOpId) ??
-      activeOrder?.operations[0] ??
-      null,
-    [activeOrder, selectedOpId]
+  // Combobox 1 = NHÓM công đoạn (theo loại đơn May / Wash), combobox 2 = công đoạn của nhóm đó
+  const groups = useMemo(() => (activeOrder ? getOperationGroups(activeOrder.orderType) : []), [activeOrder]);
+  const selectedGroup = groups.find((g) => g.code === groupCode) ?? null;
+  const selectedOperation = selectedGroup?.operations.find((o) => o.code === operationCode) ?? null;
+
+  const groupOptions = useMemo(
+    () => groups.map((g) => ({ value: g.code, label: g.name, sub: `${g.operations.length} công đoạn` })),
+    [groups]
+  );
+  const operationOptions = useMemo(
+    () => (selectedGroup?.operations ?? []).map((o) => ({ value: o.code, label: o.name, sub: o.code })),
+    [selectedGroup]
   );
 
+  const pickOrder = (id: string) => {
+    haptics.light();
+    setSelectedOrderId(id);
+    setGroupCode('');
+    setOperationCode('');
+  };
+
   const parsedQty = Number(qtyText.replace(/[^\d]/g, '')) || 0;
-  const estAmount = selectedOp ? parsedQty * selectedOp.unitPrice : 0;
-  const exceedsRemaining = selectedOp ? parsedQty > selectedOp.remainingQty : false;
+  const exceedsOrder = activeOrder ? parsedQty > activeOrder.targetQty : false;
 
   const handleSubmit = async () => {
-    if (!activeOrder || !selectedOp || submitting) return;
+    if (!activeOrder || submitting) return;
+    if (!selectedGroup || !selectedOperation) {
+      showToast('Vui lòng chọn Nhóm và Công đoạn', 'warning');
+      return;
+    }
     if (parsedQty <= 0) {
       showToast('Vui lòng nhập số lượng > 0', 'warning');
       return;
     }
-    if (exceedsRemaining) {
+    if (exceedsOrder) {
       haptics.error();
-      showToast(
-        'Vượt số lượng đơn hàng',
-        'error',
-        `Công đoạn "${selectedOp.operationName}" chỉ còn tối đa ${selectedOp.remainingQty}/${selectedOp.targetQty}.`
-      );
+      showToast('Vượt số lượng đơn hàng', 'error', `Đơn ${activeOrder.orderCode} chỉ có ${activeOrder.targetQty} sản phẩm.`);
       return;
     }
     setSubmitting(true);
     try {
-      const res = await portalApi.createProductionLog({
+      const res = await portalApi.createProductionLogByOperation({
         orderId: activeOrder.id,
-        orderOpId: selectedOp.id,
+        groupCode: selectedGroup.code,
+        operationCode: selectedOperation.code,
         workDate: state.serverToday,
         quantity: parsedQty,
         note: note.trim(),
       });
       haptics.success();
-      showToast('Đã ghi nhận sản lượng', 'success', res.message);
+      showToast('Đã nhập số lượng thành công', 'success', res.message);
       setQtyText('');
       setNote('');
       await onReload();
     } catch (err) {
       haptics.error();
-      showToast(
-        'Ghi nhận thất bại',
-        'error',
-        err instanceof ApiError ? err.message : 'Vui lòng thử lại.'
-      );
+      showToast('Ghi nhận thất bại', 'error', err instanceof ApiError ? err.message : 'Vui lòng thử lại.');
     } finally {
       setSubmitting(false);
     }
@@ -267,10 +283,29 @@ export function WorkerLogProductionView({
           })}
         </View>
 
-        <Text style={[styles.label, { color: colors.textSecondary }]}>2. Chọn Đơn hàng</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>2. Tìm PS / mã đơn hàng rồi chọn đơn</Text>
+        <View style={[styles.searchRow, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
+          <Search size={15} color={colors.textMuted} />
+          <TextInput
+            value={orderQuery}
+            onChangeText={setOrderQuery}
+            placeholder="Nhập PS, mã đơn, mã hàng..."
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            style={[styles.searchRowInput, { color: colors.text }]}
+          />
+          {orderQuery ? (
+            <Pressable onPress={() => setOrderQuery('')} hitSlop={10} accessibilityLabel="Xóa tìm kiếm">
+              <X size={15} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
         {activeOrders.length === 0 ? (
           <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
-            Hiện chưa có đơn hàng nào đang ở trạng thái Đang sản xuất.
+            {orderQuery.trim()
+              ? `Không tìm thấy đơn đang sản xuất khớp "${orderQuery.trim()}".`
+              : 'Hiện chưa có đơn hàng nào đang ở trạng thái Đang sản xuất.'}
           </Text>
         ) : (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
@@ -279,11 +314,7 @@ export function WorkerLogProductionView({
               return (
                 <AnimatedPressable
                   key={ord.id}
-                  onPress={() => {
-                    haptics.light();
-                    setSelectedOrderId(ord.id);
-                    setSelectedOpId(ord.operations[0]?.id ?? '');
-                  }}
+                  onPress={() => pickOrder(ord.id)}
                   style={[
                     styles.orderPillCard,
                     {
@@ -315,68 +346,51 @@ export function WorkerLogProductionView({
         {activeOrder && (
           <>
             <Text style={[styles.label, { color: colors.textSecondary }]}>
-              3. Chọn Công đoạn ({activeOrder.operations.length})
+              3. Nhóm công đoạn {activeOrder.orderType === 'may' ? 'May' : 'Wash'} ({groups.length})
             </Text>
-            <View style={styles.opListWrap}>
-              {activeOrder.operations.map((op) => {
-                const active = selectedOp?.id === op.id;
-                const doneAll = op.remainingQty <= 0;
-                return (
-                  <Pressable
-                    key={op.id}
-                    onPress={() => {
-                      haptics.light();
-                      setSelectedOpId(op.id);
-                    }}
-                    style={[
-                      styles.opPickRow,
-                      {
-                        backgroundColor: active ? colors.navySoft : colors.surfaceElevated,
-                        borderColor: active ? colors.accent : colors.surfaceBorder,
-                      },
-                    ]}>
-                    <View style={styles.opPickLeft}>
-                      <Text style={[styles.opPickName, { color: colors.text }]}>
-                        #{op.stt} · {op.operationCode} — {op.operationName}
-                      </Text>
-                      <Text style={[styles.opPickMeta, { color: colors.textSecondary }]}>
-                        Đơn giá: {fmtVnd(op.unitPrice)} · Còn lại:{' '}
-                        <Text
-                          style={{
-                            color: doneAll ? colors.dangerText : colors.accent,
-                            fontWeight: '800',
-                          }}>
-                          {op.remainingQty}/{op.targetQty}
-                        </Text>{' '}
-                        (Đã duyệt {op.approvedQty} · Chờ {op.pendingQty})
-                      </Text>
-                    </View>
-                    {active && <Check size={17} color={colors.accent} strokeWidth={2.8} />}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <ComboSelect
+              label={`Chọn nhóm công đoạn ${activeOrder.orderType === 'may' ? 'May' : 'Wash'}`}
+              placeholder="-- Chọn nhóm --"
+              options={groupOptions}
+              value={groupCode}
+              onChange={(v) => {
+                setGroupCode(v);
+                setOperationCode('');
+              }}
+              searchPlaceholder="Tìm nhóm..."
+            />
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              4. Công đoạn{selectedGroup ? ` (${selectedGroup.operations.length})` : ''}
+            </Text>
+            <ComboSelect
+              label={selectedGroup ? selectedGroup.name : 'Chọn công đoạn'}
+              placeholder={selectedGroup ? '-- Chọn công đoạn --' : 'Chọn nhóm trước'}
+              options={operationOptions}
+              value={operationCode}
+              onChange={setOperationCode}
+              disabled={!selectedGroup}
+            />
           </>
         )}
 
-        {selectedOp && (
+        {activeOrder && selectedOperation && (
           <>
             <View style={styles.twoCol}>
               <View style={styles.col}>
                 <Text style={[styles.label, { color: colors.textSecondary }]}>
-                  4. Số lượng làm được * (tối đa {selectedOp.remainingQty})
+                  5. Số lượng làm được * (đơn {activeOrder.targetQty})
                 </Text>
                 <TextInput
                   value={qtyText}
                   onChangeText={setQtyText}
                   keyboardType="number-pad"
-                  placeholder={`VD: ${Math.min(50, Math.max(1, selectedOp.remainingQty))}`}
+                  placeholder="VD: 50"
                   placeholderTextColor={colors.textMuted}
                   style={[
                     styles.input,
                     {
                       backgroundColor: colors.surfaceElevated,
-                      borderColor: exceedsRemaining ? colors.danger : colors.surfaceBorder,
+                      borderColor: exceedsOrder ? colors.danger : colors.surfaceBorder,
                       color: colors.text,
                     },
                   ]}
@@ -405,19 +419,19 @@ export function WorkerLogProductionView({
               style={[
                 styles.previewMoneyBox,
                 {
-                  backgroundColor: exceedsRemaining ? colors.dangerSoft : colors.navySoft,
+                  backgroundColor: exceedsOrder ? colors.dangerSoft : colors.navySoft,
                   borderWidth: isDark ? 1 : 0,
-                  borderColor: exceedsRemaining ? colors.danger : colors.accent,
+                  borderColor: exceedsOrder ? colors.danger : colors.accent,
                 },
               ]}>
               <Text
                 style={[
                   styles.previewMoneyText,
-                  { color: exceedsRemaining ? colors.onSoftDanger : colors.onSoftNavy },
+                  { color: exceedsOrder ? colors.onSoftDanger : colors.onSoftNavy },
                 ]}>
-                {exceedsRemaining
-                  ? `Vượt chỉ tiêu còn lại của đơn hàng (${selectedOp.remainingQty} sp)!`
-                  : `Tạm tính công đoạn này: ${parsedQty} × ${fmtVnd(selectedOp.unitPrice)} = ${fmtVnd(estAmount)}`}
+                {exceedsOrder
+                  ? `Vượt số lượng đơn hàng (${activeOrder.targetQty} sp)!`
+                  : `${activeOrder.orderCode} · ${selectedOperation.code} — ${selectedOperation.name}: ${parsedQty} sp`}
               </Text>
             </View>
 
@@ -425,16 +439,11 @@ export function WorkerLogProductionView({
               onPress={handleSubmit}
               style={[
                 styles.primaryBtn,
-                {
-                  backgroundColor:
-                    submitting || exceedsRemaining || selectedOp.remainingQty <= 0
-                      ? colors.surfaceBorder
-                      : colors.navy,
-                },
+                { backgroundColor: submitting || exceedsOrder ? colors.surfaceBorder : colors.navy },
               ]}>
               <Plus size={17} color="#FFFFFF" />
               <Text style={styles.primaryBtnText}>
-                {submitting ? 'Đang gửi...' : 'Gửi báo sản lượng (Chờ duyệt)'}
+                {submitting ? 'Đang gửi...' : 'Gửi số lượng (Chờ duyệt)'}
               </Text>
             </AnimatedPressable>
           </>
@@ -459,6 +468,11 @@ export function WorkerLogProductionView({
                 <Text style={[styles.logTitle, { color: colors.text }]}>
                   {l.orderCode} ({l.orderType.toUpperCase()}) · {l.operationName}
                 </Text>
+                {l.operationGroupName ? (
+                  <Text style={[styles.logNote, { color: colors.textMuted }]}>
+                    {l.operationGroupName} · {l.operationCode}
+                  </Text>
+                ) : null}
                 <Text style={[styles.logSub, { color: colors.textSecondary }]}>
                   Ngày {l.workDate} · SL: <Text style={{ fontWeight: '800' }}>{l.quantity}</Text> ×{' '}
                   {fmtVnd(l.unitPrice)} ={' '}
@@ -1500,6 +1514,16 @@ export function OperationsCatalogView({
 }
 
 const styles = StyleSheet.create({
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  searchRowInput: { flex: 1, paddingVertical: 10, fontSize: 14, fontWeight: '600' },
   scrollBody: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 32, gap: 12 },
   statStrip: { flexDirection: 'row', gap: 10 },
   statMini: { flex: 1, borderRadius: 14, padding: 12, gap: 3 },

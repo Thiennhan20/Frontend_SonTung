@@ -462,11 +462,14 @@ export interface ProductionOrder {
 export interface ProductionLog {
   id: string;
   orderId: string;
-  orderOpId: string;
+  /** null khi phiếu được ghi theo Nhóm → Công đoạn (bản demo) */
+  orderOpId: string | null;
   orderCode: string;
   orderType: ProductionCategory;
   operationCode: string;
   operationName: string;
+  operationGroupCode?: string;
+  operationGroupName?: string;
   employeeCode: string;
   employeeName: string;
   department: string;

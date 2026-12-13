@@ -163,7 +163,7 @@ export default function LoginScreen() {
                   setIdentifier(t);
                   setErrorText('');
                 }}
-                placeholder="Nhập mã nhân viên"
+                placeholder="Chỉ cần số phía sau mã NV (VD: 0108)"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="characters"
                 autoCorrect={false}
