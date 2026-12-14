@@ -107,10 +107,19 @@ function PinDialogInner({
       {error ? <Text style={[styles.errorText, { color: colors.dangerText }]}>{error}</Text> : null}
 
       <View style={styles.btnRow}>
-        <AnimatedPressable onPress={onClose} style={[styles.btn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.btn, { backgroundColor: colors.danger }]}>
           <Text style={styles.btnText}>Cancel</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleConfirm} style={[styles.btn, { backgroundColor: colors.success }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor="#FFFFFF"
+          loadingLabel="Đang ký..."
+          loadingTextStyle={styles.btnText}
+          onPress={handleConfirm}
+          style={[styles.btn, { backgroundColor: colors.success }]}>
           <Text style={styles.btnText}>OK</Text>
         </AnimatedPressable>
       </View>

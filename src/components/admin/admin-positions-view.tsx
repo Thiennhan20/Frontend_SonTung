@@ -197,10 +197,19 @@ function PositionFormModalInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Hủy</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Lưu vị trí</Text>
         </AnimatedPressable>
       </View>
@@ -232,6 +241,7 @@ function BatchAssignMembersModalInner({
     state.jobTitles[0]?.id ?? 'title-worker'
   );
   const [memberQuery, setMemberQuery] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const selectedSet = useMemo(() => new Set(selectedCodes), [selectedCodes]);
 
@@ -257,12 +267,18 @@ function BatchAssignMembersModalInner({
   };
 
   const handleSave = async () => {
-    const res = await assignEmployeesToPosition(position.id, selectedCodes, titleIdForNew);
-    if (res.ok) {
-      haptics.success();
-      onClose();
-    } else {
-      haptics.error();
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await assignEmployeesToPosition(position.id, selectedCodes, titleIdForNew);
+      if (res.ok) {
+        haptics.success();
+        onClose();
+      } else {
+        haptics.error();
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -392,10 +408,19 @@ function BatchAssignMembersModalInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Đóng</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang cập nhật..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Cập nhật phân bổ</Text>
         </AnimatedPressable>
       </View>
@@ -417,6 +442,7 @@ function FactoryManagerModalInner({ onClose }: { onClose: () => void }) {
   const [isActive, setIsActive] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const fillForm = (fac: Factory | null) => {
     setEditing(fac);
@@ -431,28 +457,37 @@ function FactoryManagerModalInner({ onClose }: { onClose: () => void }) {
   const positionCount = (factoryId: string) => positions.filter((p) => p.factoryId === factoryId).length;
 
   const handleSave = async () => {
-    if (submitting) return;
+    if (submitting || deletingId) return;
     setSubmitting(true);
     setError('');
-    const input = { code, name, unitName, address, isActive };
-    const res = editing ? await updateFactory(editing.id, input) : await createFactory(input);
-    setSubmitting(false);
-    if (!res.ok) {
-      haptics.error();
-      setError(res.message);
-      return;
+    try {
+      const input = { code, name, unitName, address, isActive };
+      const res = editing ? await updateFactory(editing.id, input) : await createFactory(input);
+      if (!res.ok) {
+        haptics.error();
+        setError(res.message);
+        return;
+      }
+      haptics.success();
+      fillForm(null);
+    } finally {
+      setSubmitting(false);
     }
-    haptics.success();
-    fillForm(null);
   };
 
   const handleDelete = async (fac: Factory) => {
-    const res = await deleteFactory(fac.id);
-    if (res.ok) {
-      haptics.success();
-      if (editing?.id === fac.id) fillForm(null);
-    } else {
-      haptics.error();
+    if (submitting || deletingId) return;
+    setDeletingId(fac.id);
+    try {
+      const res = await deleteFactory(fac.id);
+      if (res.ok) {
+        haptics.success();
+        if (editing?.id === fac.id) fillForm(null);
+      } else {
+        haptics.error();
+      }
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -515,6 +550,9 @@ function FactoryManagerModalInner({ onClose }: { onClose: () => void }) {
                   <Pencil size={14} color={colors.accent} />
                 </AnimatedPressable>
                 <AnimatedPressable
+                  loading={deletingId === fac.id}
+                  disabled={submitting || Boolean(deletingId)}
+                  loadingColor={colors.dangerText}
                   onPress={() => handleDelete(fac)}
                   style={[styles.editBtn, { backgroundColor: colors.surfaceElevated }]}>
                   <Trash2 size={14} color={colors.dangerText} />
@@ -589,11 +627,19 @@ function FactoryManagerModalInner({ onClose }: { onClose: () => void }) {
           { paddingBottom: Math.max(14, insets.bottom), backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder },
         ]}>
         <AnimatedPressable
+          disabled={submitting}
           onPress={() => (editing ? fillForm(null) : onClose())}
           style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>{editing ? 'Bỏ sửa' : 'Đóng'}</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          disabled={Boolean(deletingId)}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>
             {editing ? 'Lưu nhà máy' : 'Thêm nhà máy'}
           </Text>

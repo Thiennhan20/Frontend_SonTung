@@ -46,7 +46,7 @@ import {
 
 // ---------- Backend DTO shapes & normalizers ----------
 
-interface ApiAssignmentDto {
+export interface ApiAssignmentDto {
   id: string;
   employeeCode: string;
   positionId: string;
@@ -61,6 +61,9 @@ interface ApiAssignmentDto {
     location: string;
     description?: string;
     isActive: boolean;
+    factoryId?: string | null;
+    factoryName?: string;
+    unitName?: string;
   };
   title: {
     id: string;
@@ -72,7 +75,7 @@ interface ApiAssignmentDto {
   };
 }
 
-interface ApiEmployeeLite {
+export interface ApiEmployeeLite {
   id?: string;
   code: string;
   cardUid?: string;
@@ -150,6 +153,9 @@ export function mapApiAssignment(
       location: raw.position.location,
       description: raw.position.description ?? fullPos?.description ?? '',
       isActive: raw.position.isActive,
+      factoryId: raw.position.factoryId ?? fullPos?.factoryId ?? null,
+      factoryName: raw.position.factoryName ?? fullPos?.factoryName ?? '',
+      unitName: raw.position.unitName ?? fullPos?.unitName ?? '',
     },
     title: {
       id: raw.title.id,
@@ -204,6 +210,7 @@ export interface LoginResponse {
   permissions: PermissionKey[];
   effectiveRole: UserRole;
   roleLabel: string;
+  bootstrap?: BootstrapResponse;
 }
 
 export interface MeResponse {
@@ -326,7 +333,11 @@ export const portalApi = {
       baseUrlOverride,
     }),
 
-  bootstrap: () => apiRequest<BootstrapResponse>('GET', '/bootstrap'),
+  bootstrap: (opts?: { includeMeals?: boolean }) =>
+    apiRequest<BootstrapResponse>(
+      'GET',
+      `/bootstrap${opts?.includeMeals === false ? '?includeMeals=false' : ''}`
+    ),
 
   // Auth & Settings
   login: (payload: {
@@ -337,7 +348,17 @@ export const portalApi = {
     gesAccount?: string;
     deviceId?: string;
     rememberMe?: boolean;
+    includeBootstrap?: boolean;
+    includeMeals?: boolean;
   }) => apiRequest<LoginResponse>('POST', '/auth/login', payload, { auth: false }),
+
+  forgotPassword: (payload: { identifier: string; note?: string }) =>
+    apiRequest<{ ok: true; employeeCode: string; notifiedAdmins: number; message: string }>(
+      'POST',
+      '/auth/forgot-password',
+      payload,
+      { auth: false }
+    ),
 
   logout: () => apiRequest<{ ok: true; message: string }>('POST', '/auth/logout'),
 
@@ -796,6 +817,9 @@ export const portalApi = {
     }),
 
   // Notifications
+  getUnreadNotificationCount: () =>
+    apiRequest<{ ok: true; unreadCount: number }>('GET', '/notifications/unread-count'),
+
   getMyNotifications: (unreadOnly = false) =>
     apiRequest<{ ok: true; unreadCount: number; notifications: UserNotification[] }>(
       'GET',

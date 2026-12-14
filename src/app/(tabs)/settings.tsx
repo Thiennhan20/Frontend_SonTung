@@ -18,7 +18,7 @@ import { BrandLogo } from '@/components/brand-logo';
 import { PositionDetailModal } from '@/components/position-detail-modal';
 import { ChangePasswordModal, ChangePinModal } from '@/components/security-modals';
 import { PERMISSION_LABELS } from '@/core/rules/org-rules';
-import { useAppStore } from '@/core/stores/app-store';
+import { useAppStore, useSyncStatus } from '@/core/stores/app-store';
 import { EnrichedAssignment, ThemePreference } from '@/core/types';
 import { useAppTheme } from '@/theme/theme-context';
 
@@ -40,10 +40,22 @@ export default function SettingsScreen() {
     replaySplash,
     refreshBootstrap,
   } = useAppStore();
+  const isSyncing = useSyncStatus();
   const insets = useSafeAreaInsets();
   const [detailTarget, setDetailTarget] = useState<EnrichedAssignment | null>(null);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -178,6 +190,10 @@ export default function SettingsScreen() {
 
           <View style={styles.actionRow}>
             <AnimatedPressable
+              loading={isSyncing}
+              loadingColor={colors.accent}
+              loadingLabel="Đang đồng bộ..."
+              loadingTextStyle={[styles.halfBtnText, { color: colors.onSoftNavy }]}
               onPress={() => {
                 replaySplash();
                 void refreshBootstrap();
@@ -197,7 +213,11 @@ export default function SettingsScreen() {
             </AnimatedPressable>
 
             <AnimatedPressable
-              onPress={() => void logout()}
+              loading={loggingOut}
+              loadingColor={colors.dangerText}
+              loadingLabel="Đang đăng xuất..."
+              loadingTextStyle={[styles.halfBtnText, { color: colors.onSoftDanger }]}
+              onPress={() => void handleLogout()}
               style={[
                 styles.halfBtn,
                 {

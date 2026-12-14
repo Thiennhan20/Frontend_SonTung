@@ -25,6 +25,7 @@ export function PositionDetailModal({ visible, item, onClose }: PositionDetailMo
     positionId: string;
     members: PositionMemberView[] | null;
   } | null>(null);
+  const [switching, setSwitching] = useState(false);
 
   const positionId = item?.position.id;
 
@@ -126,9 +127,19 @@ export function PositionDetailModal({ visible, item, onClose }: PositionDetailMo
 
             {!isActiveContext ? (
               <AnimatedPressable
+                loading={switching}
+                loadingColor="#0F3D6E"
+                loadingLabel="Đang chuyển..."
+                loadingTextStyle={styles.switchBtnText}
                 onPress={async () => {
-                  const res = await switchActivePosition(position.id);
-                  if (res.ok) onClose();
+                  if (switching) return;
+                  setSwitching(true);
+                  try {
+                    const res = await switchActivePosition(position.id);
+                    if (res.ok) onClose();
+                  } finally {
+                    setSwitching(false);
+                  }
                 }}
                 style={styles.switchBtn}>
                 <CheckCircle2 size={16} color="#0F3D6E" />

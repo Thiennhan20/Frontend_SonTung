@@ -1,6 +1,6 @@
 import { Check, Lock, Sparkles, Unlock } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { MEAL_SHIFTS } from '@/core/data/seed';
@@ -25,6 +25,7 @@ export function MealOrderView() {
   const { colors, isDark } = useAppTheme();
   const { state, currentEmployee, selectMeal } = useAppStore();
   const [selectedShift, setSelectedShift] = useState<MealShiftId>('noon');
+  const [savingKey, setSavingKey] = useState<string | null>(null);
 
   const empCode = currentEmployee?.code ?? '';
   const customCount = state.menus.filter((m) => {
@@ -156,13 +157,22 @@ export function MealOrderView() {
               {CATEGORIES.map((cat) => {
                 const isSelected = resolved.category === cat.key;
                 const dishName = menu[cat.key];
+                const cardKey = `${menu.date}:${selectedShift}:${cat.key}`;
+                const isSaving = savingKey === cardKey;
                 return (
                   <AnimatedPressable
                     key={cat.key}
+                    disabled={savingKey !== null}
                     onPress={async () => {
-                      const result = await selectMeal(menu.date, selectedShift, cat.key);
-                      if (result.ok) haptics.success();
-                      else haptics.warning();
+                      if (savingKey) return;
+                      setSavingKey(cardKey);
+                      try {
+                        const result = await selectMeal(menu.date, selectedShift, cat.key);
+                        if (result.ok) haptics.success();
+                        else haptics.warning();
+                      } finally {
+                        setSavingKey(null);
+                      }
                     }}
                     style={[
                       styles.optionCard,
@@ -181,10 +191,14 @@ export function MealOrderView() {
                         numberOfLines={1}>
                         {cat.badge}
                       </Text>
-                      {isSelected && (
-                        <View style={[styles.checkCircle, { backgroundColor: colors.navy }]}>
-                          <Check size={11} color={colors.onNavy} strokeWidth={3} />
-                        </View>
+                      {isSaving ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : (
+                        isSelected && (
+                          <View style={[styles.checkCircle, { backgroundColor: colors.navy }]}>
+                            <Check size={11} color={colors.onNavy} strokeWidth={3} />
+                          </View>
+                        )
                       )}
                     </View>
 

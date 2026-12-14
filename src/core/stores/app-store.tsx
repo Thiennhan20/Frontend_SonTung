@@ -11,12 +11,15 @@ import React, {
 import { AppState, Platform } from 'react-native';
 
 import { ApiError, registerApiAuthHooks } from '@/core/api/client';
+import { SHOW_MEAL_QR_UI } from '@/core/config/features';
 import {
   getCustomApiBaseUrl,
   resolveApiBaseUrl,
   setCustomApiBaseUrl,
 } from '@/core/api/config';
 import {
+  type ApiAssignmentDto,
+  type ApiEmployeeLite,
   BootstrapResponse,
   type FactoryInput,
   flattenAssignments,
@@ -39,6 +42,8 @@ import {
   Employee,
   EmployeeStatus,
   EnrichedAssignment,
+  Factory,
+  JobTitle,
   MealCategory,
   MealShiftId,
   PermissionKey,
@@ -46,6 +51,7 @@ import {
   ThemePreference,
   TransferType,
   UserRole,
+  WorkPosition,
 } from '@/core/types';
 
 const THEME_STORAGE_KEY = 'sontung_theme_pref_v1';
@@ -113,6 +119,54 @@ function createEmptyState(themePreference: ThemePreference = 'system'): PortalSt
   };
 }
 
+function computeDepartments(positions: WorkPosition[]): string[] {
+  return Array.from(new Set(positions.map((p) => p.department).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'vi')
+  );
+}
+
+function patchEmployeeAndAssignmentsInState(
+  prev: PortalState,
+  empDto: ApiEmployeeLite,
+  asgDtos?: ApiAssignmentDto[],
+  extra?: { permissionsRevoked?: boolean; permissions?: PermissionKey[] }
+): PortalState {
+  const emp = mapApiEmployee(empDto);
+  const exists = prev.employees.some((e) => e.code === emp.code);
+  const employees = exists
+    ? prev.employees.map((e) => (e.code === emp.code ? emp : e))
+    : [...prev.employees, emp].sort((a, b) => a.code.localeCompare(b.code));
+
+  const flatNext = asgDtos ? flattenAssignments(asgDtos) : null;
+  const assignments = flatNext
+    ? [...prev.assignments.filter((a) => a.employeeCode !== emp.code), ...flatNext]
+    : prev.assignments;
+
+  const isCurrent = prev.currentEmployee?.code === emp.code;
+  const posMap = new Map(prev.positions.map((p) => [p.id, p]));
+  const titleMap = new Map(prev.jobTitles.map((t) => [t.id, t]));
+  const myAssignments =
+    isCurrent && asgDtos
+      ? asgDtos.map((a) => mapApiAssignment(a, posMap, titleMap))
+      : prev.myAssignments;
+
+  return {
+    ...prev,
+    employees,
+    assignments,
+    ...(isCurrent
+      ? {
+          currentEmployee: emp,
+          myAssignments,
+          ...(extra?.permissionsRevoked !== undefined
+            ? { permissionsRevoked: extra.permissionsRevoked }
+            : {}),
+          ...(extra?.permissions ? { myPermissions: extra.permissions } : {}),
+        }
+      : {}),
+  };
+}
+
 function mapBootstrapToState(
   boot: BootstrapResponse,
   prev: PortalState,
@@ -129,11 +183,7 @@ function mapBootstrapToState(
   const themePref = prev.themePreference;
   storage.set(THEME_STORAGE_KEY, themePref);
   const departments =
-    boot.departments?.length
-      ? boot.departments
-      : Array.from(new Set(boot.positions.map((p) => p.department).filter(Boolean))).sort((a, b) =>
-          a.localeCompare(b, 'vi')
-        );
+    boot.departments?.length ? boot.departments : computeDepartments(boot.positions);
 
   return {
     session: {
@@ -169,7 +219,8 @@ function mapBootstrapToState(
     scanLogs: boot.scanLogs,
     otOrders: boot.otOrders,
     otPresets,
-    unreadNotificationCount: Number(boot.unreadNotificationCount ?? prev.unreadNotificationCount ?? 0),
+    // Trạng thái unreadNotificationCount được tách sang UnreadCountContext để polling 60s không gây re-render toàn app
+    unreadNotificationCount: 0,
     myPayslipsCount: Number(boot.myPayslipsCount ?? prev.myPayslipsCount ?? 0),
   };
 }
@@ -179,6 +230,7 @@ async function performLoginHydration(
   extra?: { authCode?: string; gesAccount?: string; rememberMe?: boolean; currentTheme?: ThemePreference }
 ): Promise<{
   apply: (prev: PortalState) => PortalState;
+  unreadCount: number;
   resetMealTab: boolean;
   toastTitle: string;
   toastTone: ToastTone;
@@ -211,6 +263,7 @@ async function performLoginHydration(
         mustChangePassword: true,
         bypassTimeLock: res.session.bypassTimeLock,
       }),
+      unreadCount: 0,
       resetMealTab: false,
       toastTitle: 'Vui lòng đổi mật khẩu lần đầu',
       toastTone: 'warning',
@@ -218,7 +271,7 @@ async function performLoginHydration(
     };
   }
 
-  const boot = await portalApi.bootstrap();
+  const boot = res.bootstrap ?? (await portalApi.bootstrap({ includeMeals: SHOW_MEAL_QR_UI }));
   if (extra?.currentTheme && extra.currentTheme !== boot.settings?.themePreference) {
     portalApi.setTheme(extra.currentTheme).catch(() => {});
   }
@@ -230,6 +283,7 @@ async function performLoginHydration(
   };
   return {
     apply: (prev) => mapBootstrapToState(boot, prev, loginMeta),
+    unreadCount: Math.max(0, Number(boot.unreadNotificationCount ?? 0)),
     resetMealTab: true,
     toastTitle: `Chào ${emp.name} (${emp.code})`,
     toastTone: 'success',
@@ -433,6 +487,11 @@ interface AppStoreContextValue {
 }
 
 const AppStoreContext = createContext<AppStoreContextValue | null>(null);
+const UnreadCountContext = createContext<{
+  unreadNotificationCount: number;
+  setUnreadNotificationCount: (count: number) => void;
+} | null>(null);
+const SyncStatusContext = createContext<boolean>(false);
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PortalState>(() => {
@@ -441,6 +500,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   });
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [customApiUrl, setCustomApiUrl] = useState(() => getCustomApiBaseUrl());
   const [apiBaseUrl, setApiBaseUrl] = useState(() => resolveApiBaseUrl());
   const [splashKey, setSplashKey] = useState(0);
@@ -485,13 +545,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       if (!active || inFlight) return;
       inFlight = true;
       portalApi
-        .getMyNotifications(true)
+        .getUnreadNotificationCount()
         .then((res) => {
           if (!active) return;
           const count = Math.max(0, Number(res.unreadCount ?? 0));
-          setState((prev) =>
-            prev.unreadNotificationCount === count ? prev : { ...prev, unreadNotificationCount: count }
-          );
+          setUnreadCount((prev) => (prev === count ? prev : count));
         })
         .catch(() => {})
         .finally(() => {
@@ -519,7 +577,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     async (silent = false): Promise<boolean> => {
       if (!silent) setIsSyncing(true);
       try {
-        const boot = await portalApi.bootstrap();
+        const boot = await portalApi.bootstrap({ includeMeals: SHOW_MEAL_QR_UI });
+        setUnreadCount(Math.max(0, Number(boot.unreadNotificationCount ?? 0)));
         setState((prev) => mapBootstrapToState(boot, prev));
         return true;
       } catch (err) {
@@ -571,6 +630,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           ...createEmptyState(prev.themePreference),
           testModeAvailable: prev.testModeAvailable,
         }));
+        setUnreadCount(0);
         setLastScanResult(null);
       },
       onPasswordChangeRequired: () => {
@@ -749,6 +809,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           ...(authPassword ? { authPassword } : {}),
           ...(gesAccount ? { gesAccount } : {}),
           rememberMe,
+          includeBootstrap: true,
+          includeMeals: SHOW_MEAL_QR_UI,
         });
         const out = await performLoginHydration(res, {
           authCode,
@@ -756,6 +818,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           rememberMe,
           currentTheme: stateRef.current.themePreference,
         });
+        setUnreadCount(out.unreadCount);
         setState(out.apply);
         if (out.resetMealTab) setActiveMealTab('order');
         showToast(out.toastTitle, out.toastTone, out.toastSub);
@@ -780,6 +843,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     registeredPushEmpRef.current = null;
     pushTokenRef.current = null;
     await clearAuthToken();
+    setUnreadCount(0);
     setState((prev) => ({
       ...createEmptyState(prev.themePreference),
       testModeAvailable: prev.testModeAvailable,
@@ -792,11 +856,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string): Promise<ActionResult> => {
+      const wasForced = stateRef.current.mustChangePassword;
       try {
         const res = await portalApi.changePassword(currentPassword, newPassword);
         await portalApi.setTheme(stateRef.current.themePreference).catch(() => {});
         setState((prev) => ({ ...prev, mustChangePassword: false }));
-        await refreshBootstrap(true);
+        if (wasForced) {
+          await refreshBootstrap(true);
+        }
         showToast('Đã đổi mật khẩu thành công', 'success');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1100,14 +1167,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           ...(input.otHourlyRate !== undefined ? { otHourlyRate: input.otHourlyRate } : {}),
           initialAssignments: input.initialAssignments,
         });
-        await refreshBootstrap(true);
-        showToast(res.message, 'success', 'Mật khẩu mặc định: 123456 (đổi khi đăng nhập đầu)');
+        setState((prev) => patchEmployeeAndAssignmentsInState(prev, res.employee, res.assignments));
+        showToast(res.message, 'success', 'Mật khẩu mặc định: 123456 (tự đổi trong Cài đặt khi cần)');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể thêm nhân sự.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const updateEmployee = useCallback(
@@ -1145,14 +1212,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           ...(input.allowance !== undefined ? { allowance: input.allowance } : {}),
           ...(input.otHourlyRate !== undefined ? { otHourlyRate: input.otHourlyRate } : {}),
         });
-        await refreshBootstrap(true);
+        setState((prev) => patchEmployeeAndAssignmentsInState(prev, res.employee, res.assignments));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể cập nhật nhân sự.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const resetEmployeePassword = useCallback(
@@ -1174,7 +1241,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     async (employeeCode: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.deleteEmployee(employeeCode);
-        await refreshBootstrap(true);
+        setState((prev) => ({
+          ...prev,
+          employees: prev.employees.filter((e) => e.code !== employeeCode),
+          assignments: prev.assignments.filter((a) => a.employeeCode !== employeeCode),
+        }));
         showToast(res.message, 'warning');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1183,14 +1254,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const revokeEmployeePermissions = useCallback(
     async (employeeCode: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.revokeEmployeePermissions(employeeCode);
-        await refreshBootstrap(true);
+        setState((prev) =>
+          patchEmployeeAndAssignmentsInState(prev, res.employee, undefined, {
+            permissionsRevoked: res.permissionsRevoked,
+            permissions: res.permissions,
+          })
+        );
         showToast(res.message, 'warning');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1199,14 +1275,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const restoreEmployeePermissions = useCallback(
     async (employeeCode: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.restoreEmployeePermissions(employeeCode, true);
-        await refreshBootstrap(true);
+        setState((prev) =>
+          patchEmployeeAndAssignmentsInState(prev, res.employee, undefined, {
+            permissionsRevoked: res.permissionsRevoked,
+            permissions: res.permissions,
+          })
+        );
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1215,7 +1296,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const setEmployeePermissions = useCallback(
@@ -1231,7 +1312,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           revokes,
           ...(permissionsRevoked !== undefined ? { permissionsRevoked } : {}),
         });
-        await refreshBootstrap(true);
+        setState((prev) =>
+          patchEmployeeAndAssignmentsInState(prev, res.employee, undefined, {
+            permissionsRevoked: res.permissionsRevoked,
+            permissions: res.permissions,
+          })
+        );
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1240,7 +1326,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const transferEmployees = useCallback(
@@ -1272,7 +1358,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setUnreadNotificationCount = useCallback((count: number) => {
-    setState((prev) => ({ ...prev, unreadNotificationCount: Math.max(0, count) }));
+    setUnreadCount(Math.max(0, count));
   }, []);
 
   const addEmployeeAssignment = useCallback(
@@ -1289,7 +1375,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           titleId,
           makePrimary,
         });
-        await refreshBootstrap(true);
+        setState((prev) => patchEmployeeAndAssignmentsInState(prev, res.employee, res.assignments));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1298,14 +1384,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const setPrimaryAssignment = useCallback(
     async (employeeCode: string, assignmentId: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.setPrimaryAssignment(employeeCode, assignmentId);
-        await refreshBootstrap(true);
+        setState((prev) => patchEmployeeAndAssignmentsInState(prev, res.employee, res.assignments));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1314,14 +1400,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const removeEmployeeAssignment = useCallback(
     async (assignmentId: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.removeAssignment(assignmentId);
-        await refreshBootstrap(true);
+        setState((prev) => patchEmployeeAndAssignmentsInState(prev, res.employee, res.assignments));
         showToast(res.message, 'info');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1330,7 +1416,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const createPosition = useCallback(
@@ -1344,14 +1430,23 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }): Promise<ActionResult> => {
       try {
         const res = await portalApi.createPosition(input);
-        await refreshBootstrap(true);
+        setState((prev) => {
+          const nextPositions = [...prev.positions, res.position].sort(
+            (a, b) => a.department.localeCompare(b.department, 'vi') || a.code.localeCompare(b.code)
+          );
+          return {
+            ...prev,
+            positions: nextPositions,
+            departments: computeDepartments(nextPositions),
+          };
+        });
         showToast(res.message, 'success', res.position.name);
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể tạo vị trí.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const updatePosition = useCallback(
@@ -1368,21 +1463,55 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     ): Promise<ActionResult> => {
       try {
         const res = await portalApi.updatePosition(positionId, input);
-        await refreshBootstrap(true);
+        setState((prev) => {
+          const nextPositions = prev.positions
+            .map((p) => (p.id === positionId ? res.position : p))
+            .sort((a, b) => a.department.localeCompare(b.department, 'vi') || a.code.localeCompare(b.code));
+          const primaryHolderCodes = new Set(
+            prev.assignments.filter((a) => a.positionId === positionId && a.isPrimary).map((a) => a.employeeCode)
+          );
+          const nextEmployees = prev.employees.map((e) =>
+            primaryHolderCodes.has(e.code)
+              ? { ...e, department: res.position.department, team: res.position.name }
+              : e
+          );
+          const nextCurrentEmp =
+            prev.currentEmployee && primaryHolderCodes.has(prev.currentEmployee.code)
+              ? { ...prev.currentEmployee, department: res.position.department, team: res.position.name }
+              : prev.currentEmployee;
+          const nextMyAssignments = prev.myAssignments.map((a) =>
+            a.position.id === positionId ? { ...a, position: res.position } : a
+          );
+          return {
+            ...prev,
+            positions: nextPositions,
+            departments: computeDepartments(nextPositions),
+            employees: nextEmployees,
+            currentEmployee: nextCurrentEmp,
+            myAssignments: nextMyAssignments,
+          };
+        });
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể cập nhật vị trí.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const deletePosition = useCallback(
     async (positionId: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.deletePosition(positionId);
-        await refreshBootstrap(true);
+        setState((prev) => {
+          const nextPositions = prev.positions.filter((p) => p.id !== positionId);
+          return {
+            ...prev,
+            positions: nextPositions,
+            departments: computeDepartments(nextPositions),
+          };
+        });
         showToast(res.message, 'warning');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1391,42 +1520,64 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const createFactory = useCallback(
     async (input: FactoryInput): Promise<ActionResult> => {
       try {
         const res = await portalApi.createFactory(input);
-        await refreshBootstrap(true);
+        setState((prev) => ({
+          ...prev,
+          factories: [...prev.factories, res.factory].sort(
+            (a, b) => (a.unitName || '').localeCompare(b.unitName || '', 'vi') || a.code.localeCompare(b.code)
+          ),
+        }));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể thêm nhà máy.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const updateFactory = useCallback(
     async (factoryId: string, input: FactoryInput): Promise<ActionResult> => {
       try {
         const res = await portalApi.updateFactory(factoryId, input);
-        await refreshBootstrap(true);
+        const fac = res.factory as Factory;
+        setState((prev) => ({
+          ...prev,
+          factories: prev.factories
+            .map((f) => (f.id === factoryId ? fac : f))
+            .sort((a, b) => (a.unitName || '').localeCompare(b.unitName || '', 'vi') || a.code.localeCompare(b.code)),
+          positions: prev.positions.map((p) =>
+            p.factoryId === factoryId ? { ...p, factoryName: fac.name, unitName: fac.unitName } : p
+          ),
+          myAssignments: prev.myAssignments.map((a) =>
+            a.position.factoryId === factoryId
+              ? { ...a, position: { ...a.position, factoryName: fac.name, unitName: fac.unitName } }
+              : a
+          ),
+        }));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể cập nhật nhà máy.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const deleteFactory = useCallback(
     async (factoryId: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.deleteFactory(factoryId);
-        await refreshBootstrap(true);
+        setState((prev) => ({
+          ...prev,
+          factories: prev.factories.filter((f) => f.id !== factoryId),
+        }));
         showToast(res.message, 'warning');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1435,7 +1586,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const assignEmployeesToPosition = useCallback(
@@ -1469,21 +1620,36 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }): Promise<ActionResult> => {
       try {
         const res = await portalApi.createJobTitle(input);
-        await refreshBootstrap(true);
+        const created: JobTitle = {
+          id: res.jobTitle.id,
+          code: res.jobTitle.code,
+          name: res.jobTitle.name,
+          baseRole: res.jobTitle.baseRole,
+          permissions: res.jobTitle.permissions,
+          description: res.jobTitle.description,
+          isSystem: res.jobTitle.isSystem,
+        };
+        setState((prev) => ({
+          ...prev,
+          jobTitles: [...prev.jobTitles, created].sort((a, b) => a.code.localeCompare(b.code)),
+        }));
         showToast(res.message, 'success');
         return { ok: true, message: res.message };
       } catch (err) {
         return errMsg(err, 'Không thể tạo chức vụ.');
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const deleteJobTitle = useCallback(
     async (titleId: string): Promise<ActionResult> => {
       try {
         const res = await portalApi.deleteJobTitle(titleId);
-        await refreshBootstrap(true);
+        setState((prev) => ({
+          ...prev,
+          jobTitles: prev.jobTitles.filter((t) => t.id !== titleId),
+        }));
         showToast(res.message, 'warning');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1492,14 +1658,44 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
   );
 
   const toggleTitlePermission = useCallback(
     async (titleId: string, permission: PermissionKey): Promise<ActionResult> => {
       try {
         const res = await portalApi.toggleTitlePermission(titleId, permission);
-        await refreshBootstrap(true);
+        const updatedTitle: JobTitle = {
+          id: res.jobTitle.id,
+          code: res.jobTitle.code,
+          name: res.jobTitle.name,
+          baseRole: res.jobTitle.baseRole,
+          permissions: res.jobTitle.permissions,
+          description: res.jobTitle.description,
+          isSystem: res.jobTitle.isSystem,
+        };
+        const affectsMe = stateRef.current.myAssignments.some((a) => a.title.id === titleId);
+        setState((prev) => ({
+          ...prev,
+          jobTitles: prev.jobTitles.map((t) => (t.id === titleId ? updatedTitle : t)),
+          myAssignments: prev.myAssignments.map((a) =>
+            a.title.id === titleId ? { ...a, title: updatedTitle } : a
+          ),
+        }));
+        if (affectsMe) {
+          portalApi
+            .me()
+            .then((me) => {
+              setState((prev) => ({
+                ...prev,
+                myPermissions: me.permissions,
+                permissionsRevoked: Boolean(me.permissionsRevoked),
+                myEffectiveRole: me.effectiveRole,
+                myRoleLabel: me.roleLabel,
+              }));
+            })
+            .catch(() => {});
+        }
         showToast(res.message, 'info');
         return { ok: true, message: res.message };
       } catch (err) {
@@ -1508,14 +1704,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return r;
       }
     },
-    [refreshBootstrap, showToast]
+    [showToast]
+  );
+
+  const unreadCtxValue = useMemo(
+    () => ({ unreadNotificationCount: unreadCount, setUnreadNotificationCount }),
+    [unreadCount, setUnreadNotificationCount]
   );
 
   const value = useMemo<AppStoreContextValue>(
     () => ({
       state,
       isBootstrapping,
-      isSyncing,
+      isSyncing: false,
       apiBaseUrl,
       customApiUrl,
       currentEmployee,
@@ -1579,7 +1780,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       isBootstrapping,
-      isSyncing,
       apiBaseUrl,
       customApiUrl,
       currentEmployee,
@@ -1640,7 +1840,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
+  return (
+    <SyncStatusContext.Provider value={isSyncing}>
+      <UnreadCountContext.Provider value={unreadCtxValue}>
+        <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>
+      </UnreadCountContext.Provider>
+    </SyncStatusContext.Provider>
+  );
 }
 
 export function useAppStore(): AppStoreContextValue {
@@ -1649,4 +1855,16 @@ export function useAppStore(): AppStoreContextValue {
     throw new Error('useAppStore must be used within AppStoreProvider');
   }
   return ctx;
+}
+
+export function useUnreadNotificationCount() {
+  const ctx = useContext(UnreadCountContext);
+  if (!ctx) {
+    throw new Error('useUnreadNotificationCount must be used within AppStoreProvider');
+  }
+  return ctx;
+}
+
+export function useSyncStatus(): boolean {
+  return useContext(SyncStatusContext);
 }

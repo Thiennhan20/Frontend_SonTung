@@ -1,18 +1,23 @@
 import {
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
+  HelpCircle,
   Lock,
   RotateCcw,
+  Send,
   Server,
   User,
+  X,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -27,6 +32,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { BrandLogo } from '@/components/brand-logo';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
+import { ApiError } from '@/core/api/client';
+import { portalApi } from '@/core/api/endpoints';
 import { SHOW_MEAL_QR_UI } from '@/core/config/features';
 import { useAppStore } from '@/core/stores/app-store';
 import { useAppTheme } from '@/theme/theme-context';
@@ -53,6 +60,55 @@ export default function LoginScreen() {
   const [healthHint, setHealthHint] = useState('');
   const [errorText, setErrorText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [applyingUrl, setApplyingUrl] = useState(false);
+
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotNote, setForgotNote] = useState('');
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotSuccess, setForgotSuccess] = useState('');
+
+  const openForgotModal = () => {
+    haptics.light();
+    setForgotIdentifier(identifier.trim());
+    setForgotNote('');
+    setForgotError('');
+    setForgotSuccess('');
+    setForgotOpen(true);
+  };
+
+  const handleForgotSubmit = async () => {
+    if (forgotSubmitting) return;
+    const trimmed = forgotIdentifier.trim();
+    if (!trimmed) {
+      haptics.error();
+      setForgotError('Vui lòng nhập mã nhân viên.');
+      return;
+    }
+    setForgotError('');
+    setForgotSuccess('');
+    setForgotSubmitting(true);
+    try {
+      const res = await portalApi.forgotPassword({
+        identifier: trimmed,
+        ...(forgotNote.trim() ? { note: forgotNote.trim() } : {}),
+      });
+      haptics.success();
+      setForgotSuccess(res.message);
+    } catch (err) {
+      haptics.error();
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Không gửi được yêu cầu. Vui lòng thử lại.';
+      setForgotError(msg);
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
 
   const handleLogin = async () => {
     setErrorText('');
@@ -72,10 +128,16 @@ export default function LoginScreen() {
   };
 
   const handleApplyApiUrl = async () => {
-    updateApiBaseUrl(apiUrlDraft);
-    setHealthHint('Đang kiểm tra kết nối...');
-    const res = await checkServerHealth();
-    setHealthHint(res.message);
+    if (applyingUrl) return;
+    setApplyingUrl(true);
+    try {
+      updateApiBaseUrl(apiUrlDraft);
+      setHealthHint('Đang kiểm tra kết nối...');
+      const res = await checkServerHealth();
+      setHealthHint(res.message);
+    } finally {
+      setApplyingUrl(false);
+    }
   };
 
   return (
@@ -174,7 +236,18 @@ export default function LoginScreen() {
 
           {/* Password Input */}
           <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>Mật khẩu *</Text>
+            <View style={styles.fieldLabelRow}>
+              <Text style={[styles.fieldLabel, { color: colors.text }]}>Mật khẩu *</Text>
+              <Pressable
+                onPress={openForgotModal}
+                hitSlop={10}
+                style={styles.forgotLinkBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Quên mật khẩu">
+                <HelpCircle size={13} color={colors.accent} />
+                <Text style={[styles.forgotLinkText, { color: colors.accent }]}>Quên mật khẩu?</Text>
+              </Pressable>
+            </View>
             <View
               style={[
                 styles.inputBox,
@@ -273,19 +346,23 @@ export default function LoginScreen() {
                       { flex: 1, color: colors.text, borderColor: colors.surfaceBorder },
                     ]}
                   />
-                  <Pressable
+                  <AnimatedPressable
+                    loading={applyingUrl}
+                    loadingColor={colors.onNavy}
                     onPress={() => void handleApplyApiUrl()}
                     style={{
                       minHeight: 36,
+                      minWidth: 68,
                       paddingHorizontal: 10,
                       borderRadius: 8,
                       backgroundColor: colors.navy,
+                      alignItems: 'center',
                       justifyContent: 'center',
                     }}>
                     <Text style={{ color: colors.onNavy, fontSize: 12, fontWeight: '700' }}>
                       Áp dụng
                     </Text>
-                  </Pressable>
+                  </AnimatedPressable>
                 </View>
                 {healthHint ? (
                   <Text style={[styles.miniLabel, { color: colors.accent }]}>{healthHint}</Text>
@@ -332,6 +409,184 @@ export default function LoginScreen() {
           </AnimatedPressable>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={forgotOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!forgotSubmitting) setForgotOpen(false);
+        }}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!forgotSubmitting) setForgotOpen(false);
+            }}
+          />
+          <View
+            style={[
+              styles.modalDialog,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.surfaceBorder,
+                boxShadow: `0 16px 36px ${colors.shadowColor}`,
+              },
+            ]}>
+            <View style={[styles.modalHeader, { borderBottomColor: colors.surfaceBorder }]}>
+              <BrandLogo
+                size={24}
+                showWordmark
+                compact
+                subtitle="Gửi yêu cầu đặt lại mật khẩu"
+              />
+              <Pressable
+                onPress={() => {
+                  if (!forgotSubmitting) setForgotOpen(false);
+                }}
+                hitSlop={10}
+                accessibilityLabel="Đóng">
+                <X size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <Text style={[styles.modalDesc, { color: colors.textSecondary }]}>
+              Nhập mã nhân viên của bạn để gửi thông báo khẩn tới bộ phận Quản trị / Nhân sự hỗ trợ
+              đặt lại mật khẩu về mặc định.
+            </Text>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.text }]}>Mã nhân viên *</Text>
+              <View
+                style={[
+                  styles.modalInputBox,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: forgotIdentifier.trim() ? colors.navy : colors.surfaceBorder,
+                  },
+                ]}>
+                <User size={16} color={colors.textSecondary} />
+                <TextInput
+                  value={forgotIdentifier}
+                  onChangeText={(t) => {
+                    setForgotIdentifier(t);
+                    setForgotError('');
+                  }}
+                  placeholder="Mã NV hoặc phần số (VD: 0108)"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  editable={!forgotSuccess && !forgotSubmitting}
+                  style={[styles.modalInput, { color: colors.text }]}
+                />
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.text }]}>
+                Ghi chú / SĐT liên hệ (tùy chọn)
+              </Text>
+              <View
+                style={[
+                  styles.modalInputBox,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.surfaceBorder,
+                    alignItems: 'flex-start',
+                    paddingVertical: 8,
+                  },
+                ]}>
+                <TextInput
+                  value={forgotNote}
+                  onChangeText={setForgotNote}
+                  placeholder="VD: Chuyền May 01, nhờ HR đặt lại giúp..."
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                  maxLength={250}
+                  editable={!forgotSuccess && !forgotSubmitting}
+                  style={[styles.modalInput, { color: colors.text, minHeight: 54, paddingVertical: 2 }]}
+                />
+              </View>
+            </View>
+
+            {forgotError ? (
+              <View
+                style={[
+                  styles.errorBanner,
+                  {
+                    backgroundColor: colors.dangerSoft,
+                    borderWidth: isDark ? 1 : 0,
+                    borderColor: colors.dangerText,
+                  },
+                ]}>
+                <Text style={[styles.errorText, { color: colors.onSoftDanger }]}>{forgotError}</Text>
+              </View>
+            ) : null}
+
+            {forgotSuccess ? (
+              <View
+                style={[
+                  styles.successBanner,
+                  {
+                    backgroundColor: colors.successSoft,
+                    borderWidth: isDark ? 1 : 0,
+                    borderColor: colors.successText,
+                  },
+                ]}>
+                <CheckCircle2 size={17} color={colors.successText} />
+                <Text style={[styles.successText, { color: colors.onSoftSuccess }]}>
+                  {forgotSuccess}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.modalBtnRow}>
+              {forgotSuccess ? (
+                <AnimatedPressable
+                  onPress={() => setForgotOpen(false)}
+                  style={[styles.modalBtn, { backgroundColor: colors.navy }]}>
+                  <Text style={[styles.modalBtnText, { color: colors.onNavy }]}>
+                    Quay lại đăng nhập
+                  </Text>
+                </AnimatedPressable>
+              ) : (
+                <>
+                  <AnimatedPressable
+                    disabled={forgotSubmitting}
+                    onPress={() => setForgotOpen(false)}
+                    style={[
+                      styles.modalBtn,
+                      {
+                        backgroundColor: colors.surfaceElevated,
+                        borderWidth: 1,
+                        borderColor: colors.surfaceBorder,
+                      },
+                    ]}>
+                    <Text style={[styles.modalBtnText, { color: colors.text }]}>Hủy</Text>
+                  </AnimatedPressable>
+                  <AnimatedPressable
+                    disabled={forgotSubmitting}
+                    onPress={() => void handleForgotSubmit()}
+                    style={[styles.modalBtn, { backgroundColor: colors.navy }]}>
+                    {forgotSubmitting ? (
+                      <ActivityIndicator size="small" color={colors.onNavy} />
+                    ) : (
+                      <>
+                        <Send size={15} color={colors.onNavy} />
+                        <Text style={[styles.modalBtnText, { color: colors.onNavy }]}>
+                          Gửi yêu cầu
+                        </Text>
+                      </>
+                    )}
+                  </AnimatedPressable>
+                </>
+              )}
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -408,9 +663,25 @@ const styles = StyleSheet.create({
   fieldGroup: {
     gap: 6,
   },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  forgotLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+  },
+  forgotLinkText: {
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   inputBox: {
     minHeight: 50,
@@ -514,6 +785,81 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '700',
     letterSpacing: 0.2,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 15, 29, 0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalDialog: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    padding: 18,
+    gap: 12,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  modalInputBox: {
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  modalInput: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    paddingVertical: 8,
+  },
+  successBanner: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  successText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  modalBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  modalBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });
 

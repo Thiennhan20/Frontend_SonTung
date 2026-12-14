@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SHOW_MEAL_QR_UI } from '@/core/config/features';
 import { summarizeOtOrders } from '@/core/rules/ot-rules';
-import { useAppStore } from '@/core/stores/app-store';
+import { useAppStore, useUnreadNotificationCount } from '@/core/stores/app-store';
 import { useAppTheme } from '@/theme/theme-context';
 
 export default function TabsLayout() {
@@ -25,6 +25,7 @@ export default function TabsLayout() {
     isAdmin,
     hasPermission,
   } = useAppStore();
+  const { unreadNotificationCount } = useUnreadNotificationCount();
   const insets = useSafeAreaInsets();
 
   const otStats = summarizeOtOrders(
@@ -63,7 +64,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Tổng quan',
-          tabBarBadge: state.unreadNotificationCount > 0 ? state.unreadNotificationCount : undefined,
+          tabBarBadge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
           tabBarBadgeStyle: {
             backgroundColor: colors.accent,
             color: '#FFFFFF',

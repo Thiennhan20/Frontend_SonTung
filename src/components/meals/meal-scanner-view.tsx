@@ -50,6 +50,7 @@ export function MealScannerView() {
   const [manualInput, setManualInput] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraLocked, setCameraLocked] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
 
   const laserY = useSharedValue(0);
@@ -95,30 +96,36 @@ export function MealScannerView() {
   }, [isFocused, laserY, reducedMotion]);
 
   const executeScan = async (raw: string, targetShift: MealShiftId, source: 'QR' | 'RFID') => {
-    const res = await scanMealQr(raw, targetShift, source, selectedCounter ?? undefined);
+    if (scanning) return;
+    setScanning(true);
+    try {
+      const res = await scanMealQr(raw, targetShift, source, selectedCounter ?? undefined);
 
-    if (res.status === 'valid') {
-      haptics.success();
-      if (!reducedMotion) {
-        resultScale.set(
-          withSequence(
-            withTiming(0.98, { duration: 60 }),
-            withTiming(1, { duration: 140, easing: Easing.out(Easing.cubic) })
-          )
-        );
+      if (res.status === 'valid') {
+        haptics.success();
+        if (!reducedMotion) {
+          resultScale.set(
+            withSequence(
+              withTiming(0.98, { duration: 60 }),
+              withTiming(1, { duration: 140, easing: Easing.out(Easing.cubic) })
+            )
+          );
+        }
+      } else {
+        haptics.error();
+        if (!reducedMotion) {
+          resultShake.set(
+            withSequence(
+              withTiming(-5, { duration: 45 }),
+              withTiming(5, { duration: 45 }),
+              withTiming(-3, { duration: 45 }),
+              withTiming(0, { duration: 45 })
+            )
+          );
+        }
       }
-    } else {
-      haptics.error();
-      if (!reducedMotion) {
-        resultShake.set(
-          withSequence(
-            withTiming(-5, { duration: 45 }),
-            withTiming(5, { duration: 45 }),
-            withTiming(-3, { duration: 45 }),
-            withTiming(0, { duration: 45 })
-          )
-        );
-      }
+    } finally {
+      setScanning(false);
     }
   };
 
@@ -293,7 +300,11 @@ export function MealScannerView() {
             ]}
           />
           <AnimatedPressable
-            onPress={() => executeScan(manualInput, shiftId, 'RFID')}
+            loading={scanning}
+            loadingColor={colors.onNavy}
+            loadingLabel="Đang quét..."
+            loadingTextStyle={[styles.scanNowText, { color: colors.onNavy }]}
+            onPress={() => void executeScan(manualInput, shiftId, 'RFID')}
             style={[styles.scanNowBtn, { backgroundColor: colors.navy }]}>
             <CreditCard size={16} color={colors.onNavy} />
             <Text style={[styles.scanNowText, { color: colors.onNavy }]}>Quét thẻ</Text>

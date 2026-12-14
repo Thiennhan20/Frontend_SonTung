@@ -512,10 +512,19 @@ function EmployeeFormModalInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Hủy</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Lưu nhân sự</Text>
         </AnimatedPressable>
       </View>
@@ -663,10 +672,19 @@ function AssignPositionModalInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Hủy</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleConfirm} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang gán..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleConfirm}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Gán vào nhân sự</Text>
         </AnimatedPressable>
       </View>
@@ -694,7 +712,7 @@ function UserPermissionsModalInner({
   const [revoked, setRevoked] = useState(Boolean(employee.permissionsRevoked));
   const [basePerms, setBasePerms] = useState<PermissionKey[]>([]);
   const [selectedPerms, setSelectedPerms] = useState<PermissionKey[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'save' | 'revoke' | 'restore' | null>(null);
 
   const isSelf = currentEmployee?.code === employee.code;
 
@@ -730,31 +748,40 @@ function UserPermissionsModalInner({
   };
 
   const handleSaveCustom = async () => {
-    if (busy) return;
-    setBusy(true);
-    const baseSet = new Set(basePerms);
-    const selSet = new Set(selectedPerms);
-    const grants = selectedPerms.filter((p) => !baseSet.has(p));
-    const revokes = basePerms.filter((p) => !selSet.has(p));
-    const res = await setEmployeePermissions(employee.code, grants, revokes, revoked);
-    setBusy(false);
-    if (res.ok) onClose();
+    if (busyAction) return;
+    setBusyAction('save');
+    try {
+      const baseSet = new Set(basePerms);
+      const selSet = new Set(selectedPerms);
+      const grants = selectedPerms.filter((p) => !baseSet.has(p));
+      const revokes = basePerms.filter((p) => !selSet.has(p));
+      const res = await setEmployeePermissions(employee.code, grants, revokes, revoked);
+      if (res.ok) onClose();
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleRevokeAll = async () => {
-    if (busy) return;
-    setBusy(true);
-    const res = await revokeEmployeePermissions(employee.code);
-    setBusy(false);
-    if (res.ok) onClose();
+    if (busyAction) return;
+    setBusyAction('revoke');
+    try {
+      const res = await revokeEmployeePermissions(employee.code);
+      if (res.ok) onClose();
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleRestore = async () => {
-    if (busy) return;
-    setBusy(true);
-    const res = await restoreEmployeePermissions(employee.code);
-    setBusy(false);
-    if (res.ok) onClose();
+    if (busyAction) return;
+    setBusyAction('restore');
+    try {
+      const res = await restoreEmployeePermissions(employee.code);
+      if (res.ok) onClose();
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   return (
@@ -803,12 +830,22 @@ function UserPermissionsModalInner({
             {!isSelf && (
               revoked ? (
                 <AnimatedPressable
+                  loading={busyAction === 'restore'}
+                  disabled={busyAction !== null}
+                  loadingColor="#FFFFFF"
+                  loadingLabel="Đang khôi phục..."
+                  loadingTextStyle={styles.footerBtnText}
                   onPress={() => void handleRestore()}
                   style={[styles.footerBtn, { backgroundColor: colors.successText }]}>
                   <Text style={styles.footerBtnText}>Khôi phục quyền theo Chức vụ</Text>
                 </AnimatedPressable>
               ) : (
                 <AnimatedPressable
+                  loading={busyAction === 'revoke'}
+                  disabled={busyAction !== null}
+                  loadingColor="#FFFFFF"
+                  loadingLabel="Đang thu hồi..."
+                  loadingTextStyle={styles.footerBtnText}
                   onPress={() => void handleRevokeAll()}
                   style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
                   <Text style={styles.footerBtnText}>
@@ -855,13 +892,21 @@ function UserPermissionsModalInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.surfaceElevated }]}>
+        <AnimatedPressable
+          disabled={busyAction !== null}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.surfaceElevated }]}>
           <Text style={[styles.footerBtnText, { color: colors.text }]}>Đóng</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={() => void handleSaveCustom()} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
-          <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>
-            {busy ? 'Đang lưu...' : 'Lưu quyền riêng'}
-          </Text>
+        <AnimatedPressable
+          loading={busyAction === 'save'}
+          disabled={busyAction !== null}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={() => void handleSaveCustom()}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+          <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Lưu quyền riêng</Text>
         </AnimatedPressable>
       </View>
     </View>
@@ -889,6 +934,20 @@ export function AdminEmployeesView() {
   const [assignTarget, setAssignTarget] = useState<Employee | null>(null);
   const [permTarget, setPermTarget] = useState<Employee | null>(null);
   const [transferTarget, setTransferTarget] = useState<Employee | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const runBusy = useCallback(
+    async (key: string, fn: () => Promise<unknown>) => {
+      if (busyKey) return;
+      setBusyKey(key);
+      try {
+        await fn();
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [busyKey]
+  );
 
   const assignmentsByEmpCode = useMemo(() => {
     const posMap = new Map(state.positions.map((p) => [p.id, p]));
@@ -973,9 +1032,10 @@ export function AdminEmployeesView() {
 
   const handleDeleteEmployee = useCallback(
     (emp: Employee) => {
+      if (busyKey) return;
       haptics.warning();
       if (Platform.OS === 'web') {
-        void deleteEmployee(emp.code);
+        void runBusy(`del:${emp.code}`, () => deleteEmployee(emp.code));
         return;
       }
       Alert.alert('Xóa nhân sự', `Xóa nhân viên ${emp.name} (${emp.code}) khỏi hệ thống?`, [
@@ -984,19 +1044,20 @@ export function AdminEmployeesView() {
           text: 'Xóa',
           style: 'destructive',
           onPress: () => {
-            void deleteEmployee(emp.code);
+            void runBusy(`del:${emp.code}`, () => deleteEmployee(emp.code));
           },
         },
       ]);
     },
-    [deleteEmployee]
+    [busyKey, deleteEmployee, runBusy]
   );
 
   const handleResetPassword = useCallback(
     (emp: Employee) => {
+      if (busyKey) return;
       haptics.light();
       if (Platform.OS === 'web') {
-        void resetEmployeePassword(emp.code);
+        void runBusy(`reset:${emp.code}`, () => resetEmployeePassword(emp.code));
         return;
       }
       Alert.alert(
@@ -1007,13 +1068,13 @@ export function AdminEmployeesView() {
           {
             text: 'Đặt lại 123456',
             onPress: () => {
-              void resetEmployeePassword(emp.code);
+              void runBusy(`reset:${emp.code}`, () => resetEmployeePassword(emp.code));
             },
           },
         ]
       );
     },
-    [resetEmployeePassword]
+    [busyKey, resetEmployeePassword, runBusy]
   );
 
   const keyExtractor = useCallback((emp: Employee) => emp.id, []);
@@ -1094,6 +1155,9 @@ export function AdminEmployeesView() {
                 )}
               </AnimatedPressable>
               <AnimatedPressable
+                loading={busyKey === `reset:${emp.code}`}
+                disabled={busyKey !== null}
+                loadingColor={colors.warning}
                 onPress={() => handleResetPassword(emp)}
                 style={[styles.iconBtn, { backgroundColor: colors.surfaceElevated }]}>
                 <KeyRound size={14} color={colors.warning} />
@@ -1108,6 +1172,9 @@ export function AdminEmployeesView() {
               </AnimatedPressable>
               {!isSelf && (
                 <AnimatedPressable
+                  loading={busyKey === `del:${emp.code}`}
+                  disabled={busyKey !== null}
+                  loadingColor={colors.dangerText}
                   onPress={() => handleDeleteEmployee(emp)}
                   style={[styles.iconBtn, { backgroundColor: colors.dangerSoft }]}>
                   <Trash2 size={14} color={colors.dangerText} />
@@ -1148,15 +1215,27 @@ export function AdminEmployeesView() {
                 <View style={styles.assignBtns}>
                   {!assignment.isPrimary && (
                     <AnimatedPressable
-                      onPress={() => void setPrimaryAssignment(emp.code, assignment.id)}
+                      loading={busyKey === `primary:${assignment.id}`}
+                      disabled={busyKey !== null}
+                      loadingColor={colors.accent}
+                      onPress={() =>
+                        void runBusy(`primary:${assignment.id}`, () =>
+                          setPrimaryAssignment(emp.code, assignment.id)
+                        )
+                      }
                       style={[styles.miniAction, { backgroundColor: colors.surface }]}>
                       <Text style={[styles.miniActionText, { color: colors.accent }]}>Đặt chính</Text>
                     </AnimatedPressable>
                   )}
                   {assigns.length > 1 && (
                     <AnimatedPressable
+                      loading={busyKey === `rm:${assignment.id}`}
+                      disabled={busyKey !== null}
+                      loadingColor={colors.dangerText}
                       onPress={() => {
-                        void removeEmployeeAssignment(assignment.id);
+                        void runBusy(`rm:${assignment.id}`, () =>
+                          removeEmployeeAssignment(assignment.id)
+                        );
                       }}
                       style={[
                         styles.miniAction,
@@ -1190,12 +1269,14 @@ export function AdminEmployeesView() {
     },
     [
       assignmentsByEmpCode,
+      busyKey,
       colors,
       currentEmployee?.code,
       handleDeleteEmployee,
       handleResetPassword,
       isDark,
       removeEmployeeAssignment,
+      runBusy,
       setPrimaryAssignment,
     ]
   );
@@ -1231,7 +1312,10 @@ export function AdminEmployeesView() {
 
         <View style={styles.excelBar}>
           <AnimatedPressable
-            disabled={exportingExcel}
+            loading={exportingExcel}
+            loadingColor={colors.accent}
+            loadingLabel="Đang xuất..."
+            loadingTextStyle={[styles.excelBtnText, { color: colors.text }]}
             onPress={handleQuickExport}
             style={[
               styles.excelBtn,
@@ -1241,9 +1325,7 @@ export function AdminEmployeesView() {
               },
             ]}>
             <Download size={15} color={colors.accent} />
-            <Text style={[styles.excelBtnText, { color: colors.text }]}>
-              {exportingExcel ? 'Đang xuất...' : 'Xuất Excel'}
-            </Text>
+            <Text style={[styles.excelBtnText, { color: colors.text }]}>Xuất Excel</Text>
           </AnimatedPressable>
           <AnimatedPressable
             onPress={() => setExcelModalOpen(true)}

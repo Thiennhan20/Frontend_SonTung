@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronRight, Pencil, Trash2, Users } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   FadeIn,
@@ -24,9 +24,9 @@ interface SwipeableOtCardProps {
   currentPermissions?: PermissionKey[];
   index: number;
   onEdit: (order: OtOrder) => void;
-  onDelete: (orderId: string) => void;
+  onDelete: (orderId: string) => Promise<unknown> | void;
   onRequestConfirmWorker: (order: OtOrder, worker: OtWorkerConfirm) => void;
-  onApproveLevel: (orderId: string, level: 1 | 2 | 3) => void;
+  onApproveLevel: (orderId: string, level: 1 | 2 | 3) => Promise<unknown> | void;
 }
 
 const SWIPE_THRESHOLD = 92;
@@ -45,6 +45,8 @@ export function SwipeableOtCard({
   const { colors, isDark } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(index === 0);
+  const [deleting, setDeleting] = useState(false);
+  const [approvingLevel, setApprovingLevel] = useState<1 | 2 | 3 | null>(null);
   const translateX = useSharedValue(0);
 
   const stats = getOtWorkerStats(order);
@@ -60,10 +62,32 @@ export function SwipeableOtCard({
     currentPermissions
   );
 
+  const runDelete = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(order.id);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleApproveTap = async (level: 1 | 2 | 3) => {
+    if (approvingLevel !== null) return;
+    haptics.success();
+    setApprovingLevel(level);
+    try {
+      await onApproveLevel(order.id, level);
+    } finally {
+      setApprovingLevel(null);
+    }
+  };
+
   const confirmDelete = () => {
+    if (deleting) return;
     haptics.warning();
     if (Platform.OS === 'web') {
-      onDelete(order.id);
+      void runDelete();
       return;
     }
     Alert.alert(
@@ -71,7 +95,7 @@ export function SwipeableOtCard({
       `Bạn có chắc muốn xóa đơn #${order.numericId} (${order.displayDate})?`,
       [
         { text: 'Hủy', style: 'cancel' },
-        { text: 'OK · Xóa', style: 'destructive', onPress: () => onDelete(order.id) },
+        { text: 'OK · Xóa', style: 'destructive', onPress: () => void runDelete() },
       ]
     );
   };
@@ -148,11 +172,16 @@ export function SwipeableOtCard({
 
               {canCreateOrEdit && (
                 <Pressable
+                  disabled={deleting}
                   onPress={confirmDelete}
                   hitSlop={8}
                   accessibilityLabel={`Xóa đơn OT ${order.numericId}`}
                   style={styles.trashMiniBtn}>
-                  <Trash2 size={14} color={colors.onNavyMuted} />
+                  {deleting ? (
+                    <ActivityIndicator size="small" color={colors.onNavy} />
+                  ) : (
+                    <Trash2 size={14} color={colors.onNavyMuted} />
+                  )}
                 </Pressable>
               )}
 
@@ -208,11 +237,10 @@ export function SwipeableOtCard({
                 return (
                   <AnimatedPressable
                     key={step.level}
-                    disabled={!canTap}
-                    onPress={() => {
-                      haptics.success();
-                      onApproveLevel(order.id, step.level);
-                    }}
+                    loading={approvingLevel === step.level}
+                    disabled={!canTap || approvingLevel !== null}
+                    loadingColor={colors.accent}
+                    onPress={() => void handleApproveTap(step.level)}
                     style={[
                       styles.approvalBox,
                       {

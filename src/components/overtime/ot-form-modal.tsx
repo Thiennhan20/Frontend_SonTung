@@ -436,10 +436,19 @@ function OtFormInner({
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Cancel</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Save</Text>
         </AnimatedPressable>
       </View>

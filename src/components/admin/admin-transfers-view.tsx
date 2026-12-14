@@ -2,6 +2,7 @@ import { ArrowRightLeft, Check, History, Plus, Search, Users, X } from 'lucide-r
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -430,12 +431,21 @@ function EmployeeTransferModalInner({
               borderTopColor: colors.surfaceBorder,
             },
           ]}>
-          <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+          <AnimatedPressable
+            disabled={submitting}
+            onPress={onClose}
+            style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
             <Text style={styles.footerBtnText}>Hủy</Text>
           </AnimatedPressable>
-          <AnimatedPressable onPress={handleSubmit} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+          <AnimatedPressable
+            loading={submitting}
+            loadingColor={colors.onNavy}
+            loadingLabel="Đang chuyển..."
+            loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+            onPress={handleSubmit}
+            style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
             <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>
-              {submitting ? 'Đang chuyển...' : `Xác nhận luân chuyển (${selectedCodes.length})`}
+              {`Xác nhận luân chuyển (${selectedCodes.length})`}
             </Text>
           </AnimatedPressable>
         </View>
@@ -443,42 +453,67 @@ function EmployeeTransferModalInner({
   );
 }
 
+const transfersCache = new Map<string, EmployeeTransfer[]>();
+
 export function AdminTransfersView() {
   const { colors } = useAppTheme();
-  const [transfers, setTransfers] = useState<EmployeeTransfer[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { state } = useAppStore();
+  const sessionCode = state.session?.employeeCode ?? '';
+  const [transfers, setTransfers] = useState<EmployeeTransfer[]>(
+    () => (sessionCode ? transfersCache.get(sessionCode) ?? [] : [])
+  );
+  const [loadedCode, setLoadedCode] = useState<string>(() =>
+    sessionCode && transfersCache.has(sessionCode) ? sessionCode : ''
+  );
+  const [refreshing, setRefreshing] = useState(false);
   const [q, setQ] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
 
+  const cachedTransfers = sessionCode ? transfersCache.get(sessionCode) : undefined;
+  const displayTransfers = useMemo(
+    () => (loadedCode === sessionCode ? transfers : cachedTransfers ?? []),
+    [loadedCode, sessionCode, transfers, cachedTransfers]
+  );
+  const loading = refreshing || (Boolean(sessionCode) && loadedCode !== sessionCode && !cachedTransfers);
+
   const loadTransfers = useCallback(async () => {
-    setLoading(true);
+    if (!sessionCode) return;
+    setRefreshing(true);
     try {
       const res = await portalApi.getTransfers({ limit: 150 });
+      transfersCache.set(sessionCode, res.transfers);
       setTransfers(res.transfers);
+      setLoadedCode(sessionCode);
     } catch {
       // ignore
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
-  }, []);
+  }, [sessionCode]);
 
   useEffect(() => {
+    if (!sessionCode) return;
     let active = true;
     portalApi
       .getTransfers({ limit: 150 })
       .then((res) => {
-        if (active) setTransfers(res.transfers);
+        if (!active) return;
+        transfersCache.set(sessionCode, res.transfers);
+        setTransfers(res.transfers);
+        setLoadedCode(sessionCode);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLoadedCode(sessionCode);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [sessionCode]);
 
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
-    if (!kw) return transfers;
-    return transfers.filter(
+    if (!kw) return displayTransfers;
+    return displayTransfers.filter(
       (t) =>
         t.employeeCode.toLowerCase().includes(kw) ||
         t.employeeName.toLowerCase().includes(kw) ||
@@ -487,10 +522,10 @@ export function AdminTransfersView() {
         (t.fromFactory ?? '').toLowerCase().includes(kw) ||
         (t.toFactory ?? '').toLowerCase().includes(kw)
     );
-  }, [transfers, q]);
+  }, [displayTransfers, q]);
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
+  const headerElement = (
+    <View style={styles.headerBlock}>
       <View style={styles.topRow}>
         <View style={[styles.searchBox, { flex: 1, backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
           <Search size={16} color={colors.textMuted} />
@@ -515,59 +550,87 @@ export function AdminTransfersView() {
         </Text>
         {loading && <ActivityIndicator size="small" color={colors.accent} />}
       </View>
+    </View>
+  );
 
-      {filtered.length === 0 ? (
-        <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <Users size={26} color={colors.textMuted} />
-          <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-            Chưa có lịch sử luân chuyển nào. Bấm &ldquo;Luân chuyển&rdquo; để điều động nhân sự theo bộ phận.
+  const keyExtractor = useCallback((t: EmployeeTransfer) => t.id, []);
+
+  const renderTransferItem = useCallback(
+    ({ item: t }: { item: EmployeeTransfer }) => (
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+        <View style={styles.cardTop}>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>
+            {t.employeeCode} · {t.employeeName}
+          </Text>
+          <View
+            style={[
+              styles.badge,
+              { backgroundColor: t.transferType === 'transfer' ? colors.navySoft : colors.warningSoft },
+            ]}>
+            <Text
+              style={[
+                styles.badgeText,
+                { color: t.transferType === 'transfer' ? colors.onSoftNavy : colors.onSoftWarning },
+              ]}>
+              {t.transferType === 'transfer' ? 'Chuyển hẳn' : 'Tăng cường'}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.moveRow}>
+          <ArrowRightLeft size={14} color={colors.accent} />
+          <Text style={[styles.moveText, { color: colors.textSecondary }]}>
+            <Text style={{ fontWeight: '700' }}>
+              {t.fromFactory ? `${t.fromFactory} · ` : ''}
+              {t.fromDepartment || 'Chưa rõ'}
+            </Text>{' '}
+            →{' '}
+            <Text style={{ fontWeight: '800', color: colors.accent }}>
+              {t.toFactory ? `${t.toFactory} · ` : ''}
+              {t.toDepartment}
+            </Text>{' '}
+            ({t.toPositionName})
           </Text>
         </View>
-      ) : (
-        filtered.map((t) => (
-          <View
-            key={t.id}
-            style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-            <View style={styles.cardTop}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>
-                {t.employeeCode} · {t.employeeName}
-              </Text>
-              <View
-                style={[
-                  styles.badge,
-                  { backgroundColor: t.transferType === 'transfer' ? colors.navySoft : colors.warningSoft },
-                ]}>
-                <Text
-                  style={[
-                    styles.badgeText,
-                    { color: t.transferType === 'transfer' ? colors.onSoftNavy : colors.onSoftWarning },
-                  ]}>
-                  {t.transferType === 'transfer' ? 'Chuyển hẳn' : 'Tăng cường'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.moveRow}>
-              <ArrowRightLeft size={14} color={colors.accent} />
-              <Text style={[styles.moveText, { color: colors.textSecondary }]}>
-                <Text style={{ fontWeight: '700' }}>
-                  {t.fromFactory ? `${t.fromFactory} · ` : ''}
-                  {t.fromDepartment || 'Chưa rõ'}
-                </Text>{' '}
-                →{' '}
-                <Text style={{ fontWeight: '800', color: colors.accent }}>
-                  {t.toFactory ? `${t.toFactory} · ` : ''}
-                  {t.toDepartment}
-                </Text>{' '}
-                ({t.toPositionName})
+        <Text style={[styles.metaText, { color: colors.textMuted }]}>
+          Hiệu lực: {t.effectiveDate} · Chức vụ: {t.toTitleName} · Người lập: {t.createdByName}
+        </Text>
+        {t.reason ? <Text style={[styles.reasonText, { color: colors.text }]}>Lý do: {t.reason}</Text> : null}
+      </View>
+    ),
+    [colors]
+  );
+
+  return (
+    <View style={styles.flexOne}>
+      <FlatList
+        data={filtered}
+        keyExtractor={keyExtractor}
+        renderItem={renderTransferItem}
+        ListHeaderComponent={headerElement}
+        ListEmptyComponent={
+          loading ? (
+            <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                Đang tải lịch sử luân chuyển...
               </Text>
             </View>
-            <Text style={[styles.metaText, { color: colors.textMuted }]}>
-              Hiệu lực: {t.effectiveDate} · Chức vụ: {t.toTitleName} · Người lập: {t.createdByName}
-            </Text>
-            {t.reason ? <Text style={[styles.reasonText, { color: colors.text }]}>Lý do: {t.reason}</Text> : null}
-          </View>
-        ))
-      )}
+          ) : (
+            <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <Users size={26} color={colors.textMuted} />
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                Chưa có lịch sử luân chuyển nào. Bấm &ldquo;Luân chuyển&rdquo; để điều động nhân sự theo bộ phận.
+              </Text>
+            </View>
+          )
+        }
+        keyboardShouldPersistTaps="handled"
+        removeClippedSubviews={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        contentContainerStyle={styles.scrollBody}
+      />
 
       <EmployeeTransferModal
         visible={modalOpen}
@@ -575,7 +638,7 @@ export function AdminTransfersView() {
         onClose={() => setModalOpen(false)}
         onCompleted={loadTransfers}
       />
-    </ScrollView>
+    </View>
   );
 }
 
@@ -620,5 +683,7 @@ const styles = StyleSheet.create({
   pickerSub: { fontSize: 11.5, fontWeight: '500' },
   checkBox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   errText: { fontSize: 12.5, fontWeight: '700' },
+  flexOne: { flex: 1 },
+  headerBlock: { gap: 10 },
 });
 

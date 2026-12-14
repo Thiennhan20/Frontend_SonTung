@@ -1,25 +1,35 @@
+import { isRunningInExpoGo } from 'expo';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import {
-  addNotificationReceivedListener,
-  addNotificationResponseReceivedListener,
-  type AndroidImportance,
-  getExpoPushTokenAsync,
-  getPermissionsAsync,
-  requestPermissionsAsync,
-  setNotificationChannelAsync,
-  setNotificationHandler,
-} from 'expo-notifications';
 import { Platform } from 'react-native';
 
-const ANDROID_IMPORTANCE_MAX = 7 as AndroidImportance;
+type NotificationsModule = typeof import('expo-notifications');
+
+let notificationsModulePromise: Promise<NotificationsModule> | null = null;
 let handlerConfigured = false;
 
-export function ensureNotificationHandlerConfigured() {
-  if (handlerConfigured || Platform.OS === 'web') return;
+function isPushSupportedRuntime(): boolean {
+  return Platform.OS !== 'web' && !isRunningInExpoGo();
+}
+
+function loadNotificationsModule(): Promise<NotificationsModule | null> {
+  if (!isPushSupportedRuntime()) {
+    return Promise.resolve(null);
+  }
+  if (!notificationsModulePromise) {
+    notificationsModulePromise = import('expo-notifications');
+  }
+  return notificationsModulePromise.catch(() => {
+    notificationsModulePromise = null;
+    return null;
+  });
+}
+
+function applyNotificationHandler(Notifications: NotificationsModule) {
+  if (handlerConfigured) return;
   handlerConfigured = true;
   try {
-    setNotificationHandler({
+    Notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowBanner: true,
         shouldShowList: true,
@@ -32,40 +42,67 @@ export function ensureNotificationHandlerConfigured() {
   }
 }
 
+export function ensureNotificationHandlerConfigured() {
+  if (handlerConfigured || !isPushSupportedRuntime()) return;
+  void loadNotificationsModule().then((Notifications) => {
+    if (Notifications) {
+      applyNotificationHandler(Notifications);
+    }
+  });
+}
+
 /**
  * Gọi `onNotify` mỗi khi có thông báo đẩy về máy (app đang mở) hoặc người dùng bấm vào thông báo.
- * Trả về hàm hủy đăng ký. Trên web / thiết bị không hỗ trợ thì không làm gì.
+ * Trả về hàm hủy đăng ký. Trên web / Expo Go / thiết bị không hỗ trợ thì không làm gì.
  */
 export function subscribeToIncomingNotifications(onNotify: () => void): () => void {
-  if (Platform.OS === 'web') return () => {};
-  try {
-    const received = addNotificationReceivedListener(() => onNotify());
-    const response = addNotificationResponseReceivedListener(() => onNotify());
-    return () => {
-      received.remove();
-      response.remove();
-    };
-  } catch {
-    return () => {};
-  }
+  if (!isPushSupportedRuntime()) return () => {};
+
+  let disposed = false;
+  let received: { remove: () => void } | null = null;
+  let response: { remove: () => void } | null = null;
+
+  void loadNotificationsModule().then((Notifications) => {
+    if (disposed || !Notifications) return;
+    try {
+      received = Notifications.addNotificationReceivedListener(() => onNotify());
+      response = Notifications.addNotificationResponseReceivedListener(() => onNotify());
+    } catch {
+      received?.remove();
+      response?.remove();
+      received = null;
+      response = null;
+    }
+  });
+
+  return () => {
+    disposed = true;
+    received?.remove();
+    response?.remove();
+    received = null;
+    response = null;
+  };
 }
 
 export async function registerForPushTokenSafe(): Promise<string | null> {
-  if (Platform.OS === 'web' || !Device.isDevice) {
+  if (!isPushSupportedRuntime() || !Device.isDevice) {
     return null;
   }
   try {
-    ensureNotificationHandlerConfigured();
+    const Notifications = await loadNotificationsModule();
+    if (!Notifications) return null;
+
+    applyNotificationHandler(Notifications);
     if (Platform.OS === 'android') {
-      await setNotificationChannelAsync('default', {
+      await Notifications.setNotificationChannelAsync('default', {
         name: 'Sơn Tùng Portal',
-        importance: ANDROID_IMPORTANCE_MAX,
+        importance: Notifications.AndroidImportance.MAX,
       });
     }
-    const { status: existingStatus } = await getPermissionsAsync();
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
     if (existingStatus !== 'granted') {
-      const { status } = await requestPermissionsAsync();
+      const { status } = await Notifications.requestPermissionsAsync();
       finalStatus = status;
     }
     if (finalStatus !== 'granted') return null;
@@ -73,11 +110,11 @@ export async function registerForPushTokenSafe(): Promise<string | null> {
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
     const tokenRes = projectId
-      ? await getExpoPushTokenAsync({ projectId })
-      : await getExpoPushTokenAsync();
+      ? await Notifications.getExpoPushTokenAsync({ projectId })
+      : await Notifications.getExpoPushTokenAsync();
     return tokenRes.data || null;
   } catch {
-    // Môi trường local / Expo Go không có projectId hoặc chưa build native vẫn chạy In-app mượt
+    // Môi trường local / chưa build native vẫn chạy In-app mượt
     return null;
   }
 }

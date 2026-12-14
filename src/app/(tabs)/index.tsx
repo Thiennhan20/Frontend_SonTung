@@ -29,7 +29,7 @@ import { SHOW_MEAL_QR_UI } from '@/core/config/features';
 import { formatIsoDate } from '@/core/data/seed';
 import { getCategoryLabel, resolveEmployeeMeal } from '@/core/rules/meal-rules';
 import { summarizeOtOrders } from '@/core/rules/ot-rules';
-import { useAppStore } from '@/core/stores/app-store';
+import { useAppStore, useUnreadNotificationCount } from '@/core/stores/app-store';
 import { EnrichedAssignment } from '@/core/types';
 import { useAppTheme } from '@/theme/theme-context';
 
@@ -47,6 +47,7 @@ export default function HomeScreen() {
     setActiveMealTab,
     setOtComposerOpen,
   } = useAppStore();
+  const { unreadNotificationCount } = useUnreadNotificationCount();
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
@@ -115,7 +116,7 @@ export default function HomeScreen() {
                 justifyContent: 'center',
               }}>
               <Bell size={18} color={colors.accent} />
-              {state.unreadNotificationCount > 0 && (
+              {unreadNotificationCount > 0 && (
                 <View
                   style={{
                     position: 'absolute',
@@ -130,7 +131,7 @@ export default function HomeScreen() {
                     paddingHorizontal: 4,
                   }}>
                   <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>
-                    {state.unreadNotificationCount}
+                    {unreadNotificationCount}
                   </Text>
                 </View>
               )}
@@ -354,7 +355,7 @@ export default function HomeScreen() {
               </View>
               <View style={[styles.counterPill, { backgroundColor: colors.onNavyOverlay }]}>
                 <Text style={[styles.counterPillText, { color: colors.onNavy }]}>
-                  {state.unreadNotificationCount} tin mới
+                  {unreadNotificationCount} tin mới
                 </Text>
               </View>
             </View>
@@ -511,8 +512,8 @@ export default function HomeScreen() {
               </View>
               <Text style={[styles.tileTitle, { color: colors.text }]}>Thông báo nội bộ</Text>
               <Text style={[styles.tileDesc, { color: colors.textSecondary }]}>
-                {state.unreadNotificationCount > 0
-                  ? `${state.unreadNotificationCount} tin chưa đọc`
+                {unreadNotificationCount > 0
+                  ? `${unreadNotificationCount} tin chưa đọc`
                   : 'Hộp thư công ty'}
               </Text>
             </AnimatedPressable>

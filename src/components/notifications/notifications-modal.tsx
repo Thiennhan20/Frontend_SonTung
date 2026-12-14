@@ -1,12 +1,12 @@
 import { Bell, CheckCheck, Pin, RefreshCw, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
 import { BrandLogo } from '@/components/brand-logo';
 import { portalApi } from '@/core/api/endpoints';
-import { useAppStore } from '@/core/stores/app-store';
+import { useAppStore, useUnreadNotificationCount } from '@/core/stores/app-store';
 import { AnnouncementCategory, UserNotification } from '@/core/types';
 import { useAppTheme } from '@/theme/theme-context';
 import { haptics } from '@/utils/haptics';
@@ -35,10 +35,13 @@ export function NotificationsModal({
 
 function NotificationsModalInner({ onClose }: { onClose: () => void }) {
   const { colors } = useAppTheme();
-  const { setUnreadNotificationCount, showToast } = useAppStore();
+  const { showToast } = useAppStore();
+  const { setUnreadNotificationCount } = useUnreadNotificationCount();
   const insets = useSafeAreaInsets();
   const [items, setItems] = useState<UserNotification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readingAll, setReadingAll] = useState(false);
+  const [readingId, setReadingId] = useState<string | null>(null);
 
   const loadInbox = useCallback(async () => {
     setLoading(true);
@@ -71,18 +74,26 @@ function NotificationsModalInner({ onClose }: { onClose: () => void }) {
     };
   }, [setUnreadNotificationCount]);
 
-  const handleMarkRead = async (n: UserNotification) => {
-    if (n.isRead) return;
-    try {
-      const res = await portalApi.markNotificationRead(n.id);
-      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)));
-      setUnreadNotificationCount(res.unreadCount);
-    } catch {
-      // ignore
-    }
-  };
+  const handleMarkRead = useCallback(
+    async (n: UserNotification) => {
+      if (n.isRead || readingId) return;
+      setReadingId(n.id);
+      try {
+        const res = await portalApi.markNotificationRead(n.id);
+        setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)));
+        setUnreadNotificationCount(res.unreadCount);
+      } catch {
+        // ignore
+      } finally {
+        setReadingId(null);
+      }
+    },
+    [readingId, setUnreadNotificationCount]
+  );
 
   const handleReadAll = async () => {
+    if (readingAll) return;
+    setReadingAll(true);
     try {
       const res = await portalApi.markAllNotificationsRead();
       haptics.success();
@@ -91,8 +102,63 @@ function NotificationsModalInner({ onClose }: { onClose: () => void }) {
       showToast(res.message, 'info');
     } catch {
       // ignore
+    } finally {
+      setReadingAll(false);
     }
   };
+
+  const keyExtractor = useCallback((n: UserNotification) => n.id, []);
+
+  const renderItem = useCallback(
+    ({ item: n }: { item: UserNotification }) => {
+      const cat = categoryLabel(n.category, colors);
+      return (
+        <AnimatedPressable
+          disabled={readingId === n.id}
+          onPress={() => void handleMarkRead(n)}
+          style={[
+            styles.card,
+            {
+              backgroundColor: n.isRead ? colors.surface : colors.navySoft,
+              borderColor: n.isRead ? colors.surfaceBorder : colors.accent,
+            },
+          ]}>
+          <View style={styles.cardTop}>
+            <View style={styles.tagRow}>
+              {!n.isRead && <View style={[styles.unreadDot, { backgroundColor: colors.danger }]} />}
+              <View style={[styles.catBadge, { backgroundColor: cat.bg }]}>
+                <Text style={[styles.catText, { color: cat.text }]}>{cat.label}</Text>
+              </View>
+              {n.isPinned && <Pin size={13} color={colors.warning} />}
+            </View>
+            <View style={styles.tagRow}>
+              {readingId === n.id ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+              <Text style={[styles.dateText, { color: colors.textMuted }]}>
+                {n.createdAt.slice(0, 16).replace('T', ' ')}
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>{n.title}</Text>
+          <Text style={[styles.cardBody, { color: colors.textSecondary }]}>{n.body}</Text>
+          <Text style={[styles.senderText, { color: colors.textMuted }]}>
+            Gửi bởi: {n.senderName} ({n.targetValue || 'Nội bộ'})
+          </Text>
+        </AnimatedPressable>
+      );
+    },
+    [colors, handleMarkRead, readingId]
+  );
+
+  const headerElement = (
+    <View style={styles.topMeta}>
+      <Text style={[styles.hint, { color: colors.textSecondary }]}>
+        Chạm vào thông báo để đánh dấu đã đọc
+      </Text>
+      <AnimatedPressable onPress={() => void loadInbox()}>
+        {loading ? <ActivityIndicator size="small" color={colors.accent} /> : <RefreshCw size={15} color={colors.accent} />}
+      </AnimatedPressable>
+    </View>
+  );
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -110,7 +176,13 @@ function NotificationsModalInner({ onClose }: { onClose: () => void }) {
             <Text style={[styles.title, { color: colors.text }]}>Hộp thư Thông báo</Text>
           </View>
           <View style={styles.headerRight}>
-            <AnimatedPressable onPress={() => void handleReadAll()} style={[styles.pillBtn, { backgroundColor: colors.navySoft }]}>
+            <AnimatedPressable
+              loading={readingAll}
+              loadingColor={colors.accent}
+              loadingLabel="Đang xử lý..."
+              loadingTextStyle={[styles.pillText, { color: colors.onSoftNavy }]}
+              onPress={() => void handleReadAll()}
+              style={[styles.pillBtn, { backgroundColor: colors.navySoft }]}>
               <CheckCheck size={14} color={colors.accent} />
               <Text style={[styles.pillText, { color: colors.onSoftNavy }]}>Đọc hết</Text>
             </AnimatedPressable>
@@ -120,59 +192,33 @@ function NotificationsModalInner({ onClose }: { onClose: () => void }) {
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 24 }]}>
-          <View style={styles.topMeta}>
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>
-              Chạm vào thông báo để đánh dấu đã đọc
-            </Text>
-            <AnimatedPressable onPress={() => void loadInbox()}>
-              {loading ? <ActivityIndicator size="small" color={colors.accent} /> : <RefreshCw size={15} color={colors.accent} />}
-            </AnimatedPressable>
-          </View>
-
-          {items.length === 0 ? (
-            <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-              <Bell size={28} color={colors.textMuted} />
-              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-                Chưa có thông báo nào gửi tới bạn.
-              </Text>
-            </View>
-          ) : (
-            items.map((n) => {
-              const cat = categoryLabel(n.category, colors);
-              return (
-                <AnimatedPressable
-                  key={n.id}
-                  onPress={() => void handleMarkRead(n)}
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: n.isRead ? colors.surface : colors.navySoft,
-                      borderColor: n.isRead ? colors.surfaceBorder : colors.accent,
-                    },
-                  ]}>
-                  <View style={styles.cardTop}>
-                    <View style={styles.tagRow}>
-                      {!n.isRead && <View style={[styles.unreadDot, { backgroundColor: colors.danger }]} />}
-                      <View style={[styles.catBadge, { backgroundColor: cat.bg }]}>
-                        <Text style={[styles.catText, { color: cat.text }]}>{cat.label}</Text>
-                      </View>
-                      {n.isPinned && <Pin size={13} color={colors.warning} />}
-                    </View>
-                    <Text style={[styles.dateText, { color: colors.textMuted }]}>
-                      {n.createdAt.slice(0, 16).replace('T', ' ')}
-                    </Text>
-                  </View>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>{n.title}</Text>
-                  <Text style={[styles.cardBody, { color: colors.textSecondary }]}>{n.body}</Text>
-                  <Text style={[styles.senderText, { color: colors.textMuted }]}>
-                    Gửi bởi: {n.senderName} ({n.targetValue || 'Nội bộ'})
-                  </Text>
-                </AnimatedPressable>
-              );
-            })
-          )}
-        </ScrollView>
+        <FlatList
+          data={items}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          ListHeaderComponent={headerElement}
+          ListEmptyComponent={
+            loading ? (
+              <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+                <ActivityIndicator size="small" color={colors.accent} />
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  Đang tải hộp thư thông báo...
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+                <Bell size={28} color={colors.textMuted} />
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  Chưa có thông báo nào gửi tới bạn.
+                </Text>
+              </View>
+            )
+          }
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 24 }]}
+        />
       </View>
   );
 }

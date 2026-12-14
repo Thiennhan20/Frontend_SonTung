@@ -51,7 +51,8 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
   const [pinError, setPinError] = useState('');
   const [unlockedMap, setUnlockedMap] = useState<Record<string, Payslip>>({});
   const [feedbackMap, setFeedbackMap] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -82,9 +83,9 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
   }, []);
 
   const handleUnlock = async () => {
-    if (!pinTarget || busy) return;
+    if (!pinTarget || unlocking) return;
     setPinError('');
-    setBusy(true);
+    setUnlocking(true);
     try {
       const res = await portalApi.unlockMyPayslip(pinTarget.id, pin);
       haptics.success();
@@ -95,12 +96,14 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
       haptics.error();
       setPinError(err instanceof ApiError ? err.message : 'Mã PIN không đúng.');
     } finally {
-      setBusy(false);
+      setUnlocking(false);
     }
   };
 
   const handleConfirm = async (p: Payslip, withFeedback = false) => {
-    setBusy(true);
+    if (confirmingKey) return;
+    const key = `${p.id}:${withFeedback ? 'feedback' : 'confirm'}`;
+    setConfirmingKey(key);
     try {
       const feedback = withFeedback ? (feedbackMap[p.id] ?? '').trim() : '';
       const res = await portalApi.confirmMyPayslip(p.id, {
@@ -114,7 +117,7 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
     } catch (err) {
       showToast('Gửi phản hồi thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
     } finally {
-      setBusy(false);
+      setConfirmingKey(null);
     }
   };
 
@@ -144,7 +147,14 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
         </View>
 
         <ScrollView contentContainerStyle={[styles.body, { paddingBottom: insets.bottom + 24 }]}>
-          {payslips.length === 0 ? (
+          {loading && payslips.length === 0 ? (
+            <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                Đang tải phiếu lương của bạn...
+              </Text>
+            </View>
+          ) : payslips.length === 0 ? (
             <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
               <Banknote size={28} color={colors.textMuted} />
               <Text style={[styles.emptyText, { color: colors.textMuted }]}>
@@ -276,12 +286,22 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
                           />
                           <View style={styles.actionRow}>
                             <AnimatedPressable
+                              loading={confirmingKey === `${p.id}:feedback`}
+                              disabled={confirmingKey !== null}
+                              loadingColor={colors.warning}
+                              loadingLabel="Đang gửi..."
+                              loadingTextStyle={[styles.halfText, { color: colors.onSoftWarning }]}
                               onPress={() => void handleConfirm(p, true)}
                               style={[styles.halfBtn, { backgroundColor: colors.warningSoft }]}>
                               <MessageSquareWarning size={15} color={colors.warning} />
                               <Text style={[styles.halfText, { color: colors.onSoftWarning }]}>Báo sai sót</Text>
                             </AnimatedPressable>
                             <AnimatedPressable
+                              loading={confirmingKey === `${p.id}:confirm`}
+                              disabled={confirmingKey !== null}
+                              loadingColor={colors.successText}
+                              loadingLabel="Đang xác nhận..."
+                              loadingTextStyle={[styles.halfText, { color: colors.onSoftSuccess }]}
                               onPress={() => void handleConfirm(p, false)}
                               style={[styles.halfBtn, { backgroundColor: colors.successSoft }]}>
                               <CheckCircle2 size={15} color={colors.successText} />
@@ -319,11 +339,20 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
               />
               {pinError ? <Text style={[styles.errText, { color: colors.dangerText }]}>{pinError}</Text> : null}
               <View style={styles.actionRow}>
-                <AnimatedPressable onPress={() => setPinTarget(null)} style={[styles.halfBtn, { backgroundColor: colors.danger }]}>
+                <AnimatedPressable
+                  disabled={unlocking}
+                  onPress={() => setPinTarget(null)}
+                  style={[styles.halfBtn, { backgroundColor: colors.danger }]}>
                   <Text style={styles.unlockBtnText}>Hủy</Text>
                 </AnimatedPressable>
-                <AnimatedPressable onPress={() => void handleUnlock()} style={[styles.halfBtn, { backgroundColor: colors.navy }]}>
-                  <Text style={styles.unlockBtnText}>{busy ? 'Đang mở...' : 'Mở xem'}</Text>
+                <AnimatedPressable
+                  loading={unlocking}
+                  loadingColor="#FFFFFF"
+                  loadingLabel="Đang mở..."
+                  loadingTextStyle={styles.unlockBtnText}
+                  onPress={() => void handleUnlock()}
+                  style={[styles.halfBtn, { backgroundColor: colors.navy }]}>
+                  <Text style={styles.unlockBtnText}>Mở xem</Text>
                 </AnimatedPressable>
               </View>
             </View>

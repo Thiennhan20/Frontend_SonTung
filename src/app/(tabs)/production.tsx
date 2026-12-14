@@ -44,13 +44,24 @@ export default function ProductionScreen() {
   const [operations, setOperations] = useState<ProductionOperation[]>([]);
   const [logs, setLogs] = useState<ProductionLog[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadedCode, setLoadedCode] = useState<string | null>(null);
+
+  const sessionCode = state.session?.employeeCode ?? null;
+  const isLoadedForSession = Boolean(sessionCode && loadedCode === sessionCode);
+  const initialLoading = Boolean(sessionCode && !isLoadedForSession);
+  const activeOrders = useMemo(() => (isLoadedForSession ? orders : []), [isLoadedForSession, orders]);
+  const activeOperations = useMemo(
+    () => (isLoadedForSession ? operations : []),
+    [isLoadedForSession, operations]
+  );
+  const activeLogs = useMemo(() => (isLoadedForSession ? logs : []), [isLoadedForSession, logs]);
 
   const safeTab: ProdSubTab = visibleTabs.some((t) => t.value === activeTab)
     ? activeTab
     : visibleTabs[0]?.value ?? 'log';
 
   const loadData = useCallback(async () => {
-    if (!state.session) return;
+    if (!sessionCode) return;
     setLoading(true);
     try {
       const [ordRes, opRes, logRes] = await Promise.all([
@@ -61,15 +72,16 @@ export default function ProductionScreen() {
       setOrders(ordRes.orders);
       setOperations(opRes.operations);
       setLogs(logRes.logs);
+      setLoadedCode(sessionCode);
     } catch {
       // Mạng/token lỗi sẽ được toast/auth interceptor xử lý
     } finally {
       setLoading(false);
     }
-  }, [state.session]);
+  }, [sessionCode]);
 
   useEffect(() => {
-    if (!state.session) return;
+    if (!sessionCode) return;
     let active = true;
     Promise.all([
       portalApi.getProductionOrders(),
@@ -81,15 +93,85 @@ export default function ProductionScreen() {
         setOrders(ordRes.orders);
         setOperations(opRes.operations);
         setLogs(logRes.logs);
+        setLoadedCode(sessionCode);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLoadedCode(sessionCode);
+      });
     return () => {
       active = false;
     };
-  }, [state.session]);
+  }, [sessionCode]);
+
+  const handleLogCreated = useCallback((log: ProductionLog) => {
+    setLogs((prev) => [log, ...prev.filter((l) => l.id !== log.id)]);
+  }, []);
+
+  const handleLogDeleted = useCallback((logId: string) => {
+    setLogs((prev) => prev.filter((l) => l.id !== logId));
+  }, []);
+
+  const refreshOrdersOnly = useCallback(() => {
+    portalApi
+      .getProductionOrders()
+      .then((res) => setOrders(res.orders))
+      .catch(() => {});
+  }, []);
+
+  const handleLogUpdated = useCallback(
+    (log: ProductionLog) => {
+      setLogs((prev) => prev.map((l) => (l.id === log.id ? log : l)));
+      refreshOrdersOnly();
+    },
+    [refreshOrdersOnly]
+  );
+
+  const handleLogsBatchUpdated = useCallback(
+    (updatedLogs: ProductionLog[]) => {
+      const byId = new Map(updatedLogs.map((l) => [l.id, l]));
+      setLogs((prev) => prev.map((l) => byId.get(l.id) ?? l));
+      refreshOrdersOnly();
+    },
+    [refreshOrdersOnly]
+  );
+
+  const handleOrderSaved = useCallback((order: ProductionOrder) => {
+    setOrders((prev) => {
+      const exists = prev.some((o) => o.id === order.id);
+      return exists ? prev.map((o) => (o.id === order.id ? order : o)) : [order, ...prev];
+    });
+  }, []);
+
+  const handleOrderDeleted = useCallback((orderId: string) => {
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+  }, []);
+
+  const handleOperationSaved = useCallback((op: ProductionOperation) => {
+    setOperations((prev) => {
+      const exists = prev.some((x) => x.id === op.id);
+      const next = exists ? prev.map((x) => (x.id === op.id ? op : x)) : [...prev, op];
+      return next.sort(
+        (a, b) => a.category.localeCompare(b.category) || a.stt - b.stt || a.code.localeCompare(b.code)
+      );
+    });
+  }, []);
+
+  const handleOperationDeleted = useCallback((opId: string) => {
+    setOperations((prev) => prev.filter((x) => x.id !== opId));
+  }, []);
+
+  const handleReloadOperations = useCallback(async () => {
+    try {
+      const opRes = await portalApi.getProductionOperations();
+      setOperations(opRes.operations);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const empCode = state.currentEmployee?.code ?? '';
-  const myLogs = useMemo(() => logs.filter((l) => l.employeeCode === empCode), [logs, empCode]);
+  const myLogs = useMemo(() => activeLogs.filter((l) => l.employeeCode === empCode), [activeLogs, empCode]);
+  const effectiveLoading = loading || initialLoading;
 
   if (!canLog && !canApprove && !canManage) {
     return <Redirect href="/(tabs)" />;
@@ -114,7 +196,9 @@ export default function ProductionScreen() {
                 Sản xuất May / Wash
               </Text>
               <Text style={[styles.pageSub, { color: colors.textSecondary }]}>
-                {orders.length} đơn hàng · {operations.length} công đoạn
+                {initialLoading
+                  ? 'Đang tải dữ liệu sản xuất...'
+                  : `${activeOrders.length} đơn hàng · ${activeOperations.length} công đoạn`}
               </Text>
             </View>
           </View>
@@ -128,16 +212,41 @@ export default function ProductionScreen() {
 
       <View style={styles.tabStage}>
         {safeTab === 'log' && (
-          <WorkerLogProductionView orders={orders} myLogs={myLogs} loading={loading} onReload={loadData} />
+          <WorkerLogProductionView
+            orders={activeOrders}
+            myLogs={myLogs}
+            loading={effectiveLoading}
+            onReload={loadData}
+            onLogCreated={handleLogCreated}
+            onLogDeleted={handleLogDeleted}
+          />
         )}
         {safeTab === 'approve' && (
-          <ApproveProductionLogsView logs={logs} loading={loading} onReload={loadData} />
+          <ApproveProductionLogsView
+            logs={activeLogs}
+            loading={effectiveLoading}
+            onReload={loadData}
+            onLogUpdated={handleLogUpdated}
+            onLogsBatchUpdated={handleLogsBatchUpdated}
+          />
         )}
         {safeTab === 'orders' && (
-          <ProductionOrdersManageView orders={orders} operations={operations} onReload={loadData} />
+          <ProductionOrdersManageView
+            orders={activeOrders}
+            operations={activeOperations}
+            loading={effectiveLoading}
+            onOrderSaved={handleOrderSaved}
+            onOrderDeleted={handleOrderDeleted}
+          />
         )}
         {safeTab === 'catalog' && (
-          <OperationsCatalogView operations={operations} onReload={loadData} />
+          <OperationsCatalogView
+            operations={activeOperations}
+            loading={effectiveLoading}
+            onOperationSaved={handleOperationSaved}
+            onOperationDeleted={handleOperationDeleted}
+            onReloadOperations={handleReloadOperations}
+          />
         )}
       </View>
     </View>

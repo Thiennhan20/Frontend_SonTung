@@ -1,5 +1,5 @@
 import { FileSpreadsheet, Minus, Plus, Share2 } from 'lucide-react-native';
-import React from 'react';
+import React, { useState } from 'react';
 import { Platform, Share, StyleSheet, Text, View } from 'react-native';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
@@ -17,6 +17,8 @@ export function MealReportView() {
   const todayIso = state.serverToday || formatIsoDate(new Date());
   const todayPlan = state.shiftPlans.find((p) => p.date === todayIso) ?? state.shiftPlans[0];
   const totalDay = todayPlan ? todayPlan.noon + todayPlan.afternoon + todayPlan.night : 0;
+  const [busyStepKey, setBusyStepKey] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const totals = state.departmentStats.reduce(
     (acc, d) => ({
@@ -29,13 +31,21 @@ export function MealReportView() {
     { planned: 0, savory: 0, noodle: 0, veg: 0, scanned: 0 }
   );
 
-  const adjustShift = (shiftId: MealShiftId, delta: number) => {
-    if (!todayPlan) return;
+  const adjustShift = async (shiftId: MealShiftId, delta: number) => {
+    if (!todayPlan || busyStepKey) return;
     haptics.light();
-    void updateShiftPlanCount(todayPlan.date, shiftId, todayPlan[shiftId] + delta);
+    const key = `${shiftId}:${delta < 0 ? 'dec' : 'inc'}`;
+    setBusyStepKey(key);
+    try {
+      await updateShiftPlanCount(todayPlan.date, shiftId, todayPlan[shiftId] + delta);
+    } finally {
+      setBusyStepKey(null);
+    }
   };
 
   const handleExportReport = async () => {
+    if (exporting) return;
+    setExporting(true);
     try {
       const csv = await portalApi.exportMealReportCsv();
       if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof Blob !== 'undefined') {
@@ -56,6 +66,8 @@ export function MealReportView() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Không tải được báo cáo CSV.';
       showToast('Xuất báo cáo thất bại', 'error', message);
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -106,13 +118,19 @@ export function MealReportView() {
               <Text style={[styles.planLabel, { color: colors.text }]}>{row.label}</Text>
               <View style={styles.stepper}>
                 <AnimatedPressable
-                  onPress={() => adjustShift(row.id, -10)}
+                  loading={busyStepKey === `${row.id}:dec`}
+                  disabled={busyStepKey !== null}
+                  loadingColor={colors.accent}
+                  onPress={() => void adjustShift(row.id, -10)}
                   style={[styles.stepBtn, { backgroundColor: colors.surfaceElevated }]}>
                   <Minus size={15} color={colors.text} />
                 </AnimatedPressable>
                 <Text style={[styles.stepVal, { color: colors.accent }]}>{row.value}</Text>
                 <AnimatedPressable
-                  onPress={() => adjustShift(row.id, 10)}
+                  loading={busyStepKey === `${row.id}:inc`}
+                  disabled={busyStepKey !== null}
+                  loadingColor={colors.accent}
+                  onPress={() => void adjustShift(row.id, 10)}
                   style={[styles.stepBtn, { backgroundColor: colors.navySoft }]}>
                   <Plus size={15} color={colors.accent} />
                 </AnimatedPressable>
@@ -142,7 +160,11 @@ export function MealReportView() {
           </View>
 
           <AnimatedPressable
-            onPress={handleExportReport}
+            loading={exporting}
+            loadingColor="#FFFFFF"
+            loadingLabel="Đang xuất..."
+            loadingTextStyle={styles.exportBtnText}
+            onPress={() => void handleExportReport()}
             style={[styles.exportBtn, { backgroundColor: colors.success }]}>
             <FileSpreadsheet size={15} color="#FFFFFF" />
             <Text style={styles.exportBtnText}>Xuất</Text>

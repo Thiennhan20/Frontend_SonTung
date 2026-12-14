@@ -17,10 +17,11 @@ import {
   XCircle,
 } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -95,11 +96,15 @@ export function WorkerLogProductionView({
   myLogs,
   loading,
   onReload,
+  onLogCreated,
+  onLogDeleted,
 }: {
   orders: ProductionOrder[];
   myLogs: ProductionLog[];
   loading: boolean;
   onReload: () => Promise<void>;
+  onLogCreated: (log: ProductionLog) => void;
+  onLogDeleted: (logId: string) => void;
 }) {
   const { colors, isDark } = useAppTheme();
   const { state, showToast } = useAppStore();
@@ -112,6 +117,7 @@ export function WorkerLogProductionView({
   const [qtyText, setQtyText] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
 
   // Đơn đang sản xuất, lọc theo loại May / Wash và ô tìm PS / mã đơn / mã hàng / khách hàng
   const activeOrders = useMemo(() => {
@@ -182,7 +188,7 @@ export function WorkerLogProductionView({
       showToast('Đã nhập số lượng thành công', 'success', res.message);
       setQtyText('');
       setNote('');
-      await onReload();
+      onLogCreated(res.log);
     } catch (err) {
       haptics.error();
       showToast('Ghi nhận thất bại', 'error', err instanceof ApiError ? err.message : 'Vui lòng thử lại.');
@@ -191,16 +197,23 @@ export function WorkerLogProductionView({
     }
   };
 
-  const handleDeletePending = async (log: ProductionLog) => {
-    try {
-      const res = await portalApi.deleteProductionLog(log.id);
-      haptics.warning();
-      showToast(res.message, 'info');
-      await onReload();
-    } catch (err) {
-      showToast('Không xóa được', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
-    }
-  };
+  const handleDeletePending = useCallback(
+    async (log: ProductionLog) => {
+      if (deletingLogId) return;
+      setDeletingLogId(log.id);
+      try {
+        const res = await portalApi.deleteProductionLog(log.id);
+        haptics.warning();
+        showToast(res.message, 'info');
+        onLogDeleted(log.id);
+      } catch (err) {
+        showToast('Không xóa được', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+      } finally {
+        setDeletingLogId(null);
+      }
+    },
+    [deletingLogId, onLogDeleted, showToast]
+  );
 
   const todayStats = useMemo(() => {
     let pendingQty = 0;
@@ -216,8 +229,8 @@ export function WorkerLogProductionView({
     return { pendingQty, approvedQty, approvedMoney };
   }, [myLogs]);
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
+  const workerHeaderElement = (
+    <>
       {/* Summary Strip */}
       <View style={styles.statStrip}>
         <View style={[styles.statMini, { backgroundColor: colors.successSoft }]}>
@@ -436,15 +449,18 @@ export function WorkerLogProductionView({
             </View>
 
             <AnimatedPressable
+              loading={submitting}
+              disabled={exceedsOrder}
+              loadingColor="#FFFFFF"
+              loadingLabel="Đang gửi..."
+              loadingTextStyle={styles.primaryBtnText}
               onPress={handleSubmit}
               style={[
                 styles.primaryBtn,
                 { backgroundColor: submitting || exceedsOrder ? colors.surfaceBorder : colors.navy },
               ]}>
               <Plus size={17} color="#FFFFFF" />
-              <Text style={styles.primaryBtnText}>
-                {submitting ? 'Đang gửi...' : 'Gửi số lượng (Chờ duyệt)'}
-              </Text>
+              <Text style={styles.primaryBtnText}>Gửi số lượng (Chờ duyệt)</Text>
             </AnimatedPressable>
           </>
         )}
@@ -454,58 +470,81 @@ export function WorkerLogProductionView({
       <Text style={[styles.sectionHeading, { color: colors.text }]}>
         Lịch sử sản lượng của bạn ({myLogs.length})
       </Text>
-      {myLogs.map((l) => {
-        const meta = logStatusMeta(l.status, colors);
-        return (
-          <View
-            key={l.id}
-            style={[
-              styles.logCard,
-              { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
-            ]}>
-            <View style={styles.logTop}>
-              <View style={styles.logLeft}>
-                <Text style={[styles.logTitle, { color: colors.text }]}>
-                  {l.orderCode} ({l.orderType.toUpperCase()}) · {l.operationName}
+    </>
+  );
+
+  const keyExtractor = useCallback((l: ProductionLog) => l.id, []);
+
+  const renderWorkerLogItem = useCallback(
+    ({ item: l }: { item: ProductionLog }) => {
+      const meta = logStatusMeta(l.status, colors);
+      return (
+        <View
+          style={[
+            styles.logCard,
+            { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+          ]}>
+          <View style={styles.logTop}>
+            <View style={styles.logLeft}>
+              <Text style={[styles.logTitle, { color: colors.text }]}>
+                {l.orderCode} ({l.orderType.toUpperCase()}) · {l.operationName}
+              </Text>
+              {l.operationGroupName ? (
+                <Text style={[styles.logNote, { color: colors.textMuted }]}>
+                  {l.operationGroupName} · {l.operationCode}
                 </Text>
-                {l.operationGroupName ? (
-                  <Text style={[styles.logNote, { color: colors.textMuted }]}>
-                    {l.operationGroupName} · {l.operationCode}
-                  </Text>
-                ) : null}
-                <Text style={[styles.logSub, { color: colors.textSecondary }]}>
-                  Ngày {l.workDate} · SL: <Text style={{ fontWeight: '800' }}>{l.quantity}</Text> ×{' '}
-                  {fmtVnd(l.unitPrice)} ={' '}
-                  <Text style={{ fontWeight: '800', color: colors.accent }}>
-                    {fmtVnd(l.totalAmount)}
-                  </Text>
+              ) : null}
+              <Text style={[styles.logSub, { color: colors.textSecondary }]}>
+                Ngày {l.workDate} · SL: <Text style={{ fontWeight: '800' }}>{l.quantity}</Text> ×{' '}
+                {fmtVnd(l.unitPrice)} ={' '}
+                <Text style={{ fontWeight: '800', color: colors.accent }}>
+                  {fmtVnd(l.totalAmount)}
                 </Text>
-                {l.note ? (
-                  <Text style={[styles.logNote, { color: colors.textMuted }]}>Ghi chú: {l.note}</Text>
-                ) : null}
-                {l.reviewNote ? (
-                  <Text style={[styles.logNote, { color: colors.dangerText }]}>
-                    Phản hồi duyệt: {l.reviewNote}
-                  </Text>
-                ) : null}
+              </Text>
+              {l.note ? (
+                <Text style={[styles.logNote, { color: colors.textMuted }]}>Ghi chú: {l.note}</Text>
+              ) : null}
+              {l.reviewNote ? (
+                <Text style={[styles.logNote, { color: colors.dangerText }]}>
+                  Phản hồi duyệt: {l.reviewNote}
+                </Text>
+              ) : null}
+            </View>
+            <View style={styles.logRight}>
+              <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
+                <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
               </View>
-              <View style={styles.logRight}>
-                <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
-                  <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
-                </View>
-                {l.status === 'pending' && (
-                  <AnimatedPressable
-                    onPress={() => void handleDeletePending(l)}
-                    style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
-                    <Trash2 size={14} color={colors.dangerText} />
-                  </AnimatedPressable>
-                )}
-              </View>
+              {l.status === 'pending' && (
+                <AnimatedPressable
+                  loading={deletingLogId === l.id}
+                  disabled={Boolean(deletingLogId)}
+                  loadingColor={colors.dangerText}
+                  onPress={() => void handleDeletePending(l)}
+                  style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
+                  <Trash2 size={14} color={colors.dangerText} />
+                </AnimatedPressable>
+              )}
             </View>
           </View>
-        );
-      })}
-    </ScrollView>
+        </View>
+      );
+    },
+    [colors, deletingLogId, handleDeletePending]
+  );
+
+  return (
+    <FlatList
+      data={myLogs}
+      keyExtractor={keyExtractor}
+      renderItem={renderWorkerLogItem}
+      ListHeaderComponent={workerHeaderElement}
+      keyboardShouldPersistTaps="handled"
+      removeClippedSubviews={false}
+      initialNumToRender={12}
+      maxToRenderPerBatch={12}
+      windowSize={7}
+      contentContainerStyle={styles.scrollBody}
+    />
   );
 }
 
@@ -516,15 +555,19 @@ export function ApproveProductionLogsView({
   logs,
   loading,
   onReload,
+  onLogUpdated,
+  onLogsBatchUpdated,
 }: {
   logs: ProductionLog[];
   loading: boolean;
   onReload: () => Promise<void>;
+  onLogUpdated: (log: ProductionLog) => void;
+  onLogsBatchUpdated: (logs: ProductionLog[]) => void;
 }) {
   const { colors } = useAppTheme();
   const { showToast } = useAppStore();
   const [statusFilter, setStatusFilter] = useState<'pending' | 'all'>('pending');
-  const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const visibleLogs = useMemo(
     () => (statusFilter === 'pending' ? logs.filter((l) => l.status === 'pending') : logs),
@@ -537,41 +580,45 @@ export function ApproveProductionLogsView({
   );
 
   const handleBatchApprove = async () => {
-    if (busy || pendingIds.length === 0) return;
-    setBusy(true);
+    if (busyKey || pendingIds.length === 0) return;
+    setBusyKey('batch');
     try {
       const res = await portalApi.batchApproveProductionLogs(pendingIds);
       haptics.success();
       showToast('Duyệt hàng loạt thành công', 'success', res.message);
-      await onReload();
+      onLogsBatchUpdated(res.logs);
     } catch (err) {
       haptics.error();
       showToast('Lỗi duyệt hàng loạt', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
-  const handleReviewOne = async (logId: string, action: 'approve' | 'reject') => {
-    setBusy(true);
-    try {
-      const res = await portalApi.reviewProductionLog(logId, {
-        action,
-        reviewNote: action === 'reject' ? 'Cần kiểm tra lại số lượng' : '',
-      });
-      haptics.success();
-      showToast(res.message, action === 'approve' ? 'success' : 'warning');
-      await onReload();
-    } catch (err) {
-      haptics.error();
-      showToast('Thao tác thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleReviewOne = useCallback(
+    async (logId: string, action: 'approve' | 'reject') => {
+      if (busyKey) return;
+      setBusyKey(`${action}:${logId}`);
+      try {
+        const res = await portalApi.reviewProductionLog(logId, {
+          action,
+          reviewNote: action === 'reject' ? 'Cần kiểm tra lại số lượng' : '',
+        });
+        haptics.success();
+        showToast(res.message, action === 'approve' ? 'success' : 'warning');
+        onLogUpdated(res.log);
+      } catch (err) {
+        haptics.error();
+        showToast('Thao tác thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [busyKey, onLogUpdated, showToast]
+  );
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
+  const approveHeaderElement = (
+    <View style={styles.listHeaderBlock}>
       <View style={styles.toolbarRow}>
         <View style={styles.chipRow}>
           <AnimatedPressable
@@ -609,6 +656,11 @@ export function ApproveProductionLogsView({
 
       {pendingIds.length > 0 && (
         <AnimatedPressable
+          loading={busyKey === 'batch'}
+          disabled={busyKey !== null}
+          loadingColor="#FFFFFF"
+          loadingLabel="Đang duyệt..."
+          loadingTextStyle={styles.primaryBtnText}
           onPress={handleBatchApprove}
           style={[styles.primaryBtn, { backgroundColor: colors.successText }]}>
           <ClipboardCheck size={17} color="#FFFFFF" />
@@ -617,60 +669,94 @@ export function ApproveProductionLogsView({
           </Text>
         </AnimatedPressable>
       )}
+    </View>
+  );
 
-      {visibleLogs.length === 0 ? (
-        <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
-          Không có phiếu sản lượng nào cần duyệt.
-        </Text>
-      ) : (
-        visibleLogs.map((l) => {
-          const meta = logStatusMeta(l.status, colors);
-          return (
-            <View
-              key={l.id}
-              style={[
-                styles.logCard,
-                { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
-              ]}>
-              <View style={styles.logTop}>
-                <View style={styles.logLeft}>
-                  <Text style={[styles.logTitle, { color: colors.text }]}>
-                    {l.employeeCode} · {l.employeeName}
-                  </Text>
-                  <Text style={[styles.logSub, { color: colors.textSecondary }]}>
-                    {l.orderCode} ({l.orderType.toUpperCase()}) · {l.operationName}
-                  </Text>
-                  <Text style={[styles.logSub, { color: colors.textSecondary }]}>
-                    Ngày {l.workDate} · SL: <Text style={{ fontWeight: '800' }}>{l.quantity}</Text> ×{' '}
-                    {fmtVnd(l.unitPrice)} = <Text style={{ fontWeight: '800', color: colors.accent }}>{fmtVnd(l.totalAmount)}</Text>
-                  </Text>
-                </View>
-                <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
-                  <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
-                </View>
-              </View>
+  const keyExtractor = useCallback((l: ProductionLog) => l.id, []);
 
-              {l.status === 'pending' && (
-                <View style={styles.reviewActionRow}>
-                  <AnimatedPressable
-                    onPress={() => void handleReviewOne(l.id, 'reject')}
-                    style={[styles.reviewBtn, { backgroundColor: colors.dangerSoft }]}>
-                    <XCircle size={15} color={colors.dangerText} />
-                    <Text style={[styles.reviewBtnText, { color: colors.onSoftDanger }]}>Từ chối</Text>
-                  </AnimatedPressable>
-                  <AnimatedPressable
-                    onPress={() => void handleReviewOne(l.id, 'approve')}
-                    style={[styles.reviewBtn, { backgroundColor: colors.successSoft }]}>
-                    <CheckCircle2 size={15} color={colors.successText} />
-                    <Text style={[styles.reviewBtnText, { color: colors.onSoftSuccess }]}>Duyệt phiếu</Text>
-                  </AnimatedPressable>
-                </View>
-              )}
+  const renderApproveItem = useCallback(
+    ({ item: l }: { item: ProductionLog }) => {
+      const meta = logStatusMeta(l.status, colors);
+      return (
+        <View
+          style={[
+            styles.logCard,
+            { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
+          ]}>
+          <View style={styles.logTop}>
+            <View style={styles.logLeft}>
+              <Text style={[styles.logTitle, { color: colors.text }]}>
+                {l.employeeCode} · {l.employeeName}
+              </Text>
+              <Text style={[styles.logSub, { color: colors.textSecondary }]}>
+                {l.orderCode} ({l.orderType.toUpperCase()}) · {l.operationName}
+              </Text>
+              <Text style={[styles.logSub, { color: colors.textSecondary }]}>
+                Ngày {l.workDate} · SL: <Text style={{ fontWeight: '800' }}>{l.quantity}</Text> ×{' '}
+                {fmtVnd(l.unitPrice)} = <Text style={{ fontWeight: '800', color: colors.accent }}>{fmtVnd(l.totalAmount)}</Text>
+              </Text>
             </View>
-          );
-        })
-      )}
-    </ScrollView>
+            <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
+              <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
+            </View>
+          </View>
+
+          {l.status === 'pending' && (
+            <View style={styles.reviewActionRow}>
+              <AnimatedPressable
+                loading={busyKey === `reject:${l.id}`}
+                disabled={busyKey !== null}
+                loadingColor={colors.dangerText}
+                loadingLabel="Đang xử lý..."
+                loadingTextStyle={[styles.reviewBtnText, { color: colors.onSoftDanger }]}
+                onPress={() => void handleReviewOne(l.id, 'reject')}
+                style={[styles.reviewBtn, { backgroundColor: colors.dangerSoft }]}>
+                <XCircle size={15} color={colors.dangerText} />
+                <Text style={[styles.reviewBtnText, { color: colors.onSoftDanger }]}>Từ chối</Text>
+              </AnimatedPressable>
+              <AnimatedPressable
+                loading={busyKey === `approve:${l.id}`}
+                disabled={busyKey !== null}
+                loadingColor={colors.successText}
+                loadingLabel="Đang duyệt..."
+                loadingTextStyle={[styles.reviewBtnText, { color: colors.onSoftSuccess }]}
+                onPress={() => void handleReviewOne(l.id, 'approve')}
+                style={[styles.reviewBtn, { backgroundColor: colors.successSoft }]}>
+                <CheckCircle2 size={15} color={colors.successText} />
+                <Text style={[styles.reviewBtnText, { color: colors.onSoftSuccess }]}>Duyệt phiếu</Text>
+              </AnimatedPressable>
+            </View>
+          )}
+        </View>
+      );
+    },
+    [busyKey, colors, handleReviewOne]
+  );
+
+  return (
+    <FlatList
+      data={visibleLogs}
+      keyExtractor={keyExtractor}
+      renderItem={renderApproveItem}
+      ListHeaderComponent={approveHeaderElement}
+      ListEmptyComponent={
+        loading ? (
+          <View style={styles.loadingStateRow}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={[styles.emptyHint, { color: colors.textMuted }]}>Đang tải phiếu sản lượng...</Text>
+          </View>
+        ) : (
+          <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
+            Không có phiếu sản lượng nào cần duyệt.
+          </Text>
+        )
+      }
+      initialNumToRender={12}
+      maxToRenderPerBatch={12}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      contentContainerStyle={styles.scrollBody}
+    />
   );
 }
 
@@ -688,7 +774,7 @@ function OrderFormModal({
   editingOrder: ProductionOrder | null;
   operations: ProductionOperation[];
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (order: ProductionOrder) => void;
 }) {
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -714,7 +800,7 @@ function OrderFormModalInner({
   editingOrder: ProductionOrder | null;
   operations: ProductionOperation[];
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (order: ProductionOrder) => void;
 }) {
   const { colors } = useAppTheme();
   const { showToast } = useAppStore();
@@ -785,7 +871,7 @@ function OrderFormModalInner({
         : await portalApi.createProductionOrder(payload);
       haptics.success();
       showToast(res.message, 'success');
-      await onSaved();
+      onSaved(res.order);
       onClose();
     } catch (err) {
       haptics.error();
@@ -979,13 +1065,20 @@ function OrderFormModalInner({
             styles.modalFooter,
             { paddingBottom: Math.max(14, insets.bottom), backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder },
           ]}>
-          <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+          <AnimatedPressable
+            disabled={submitting}
+            onPress={onClose}
+            style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
             <Text style={styles.primaryBtnText}>Hủy</Text>
           </AnimatedPressable>
-          <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
-            <Text style={[styles.primaryBtnText, { color: colors.onNavy }]}>
-              {submitting ? 'Đang lưu...' : 'Lưu Đơn hàng'}
-            </Text>
+          <AnimatedPressable
+            loading={submitting}
+            loadingColor={colors.onNavy}
+            loadingLabel="Đang lưu..."
+            loadingTextStyle={[styles.primaryBtnText, { color: colors.onNavy }]}
+            onPress={handleSave}
+            style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+            <Text style={[styles.primaryBtnText, { color: colors.onNavy }]}>Lưu Đơn hàng</Text>
           </AnimatedPressable>
         </View>
       </KeyboardAvoidingView>
@@ -995,11 +1088,15 @@ function OrderFormModalInner({
 export function ProductionOrdersManageView({
   orders,
   operations,
-  onReload,
+  loading,
+  onOrderSaved,
+  onOrderDeleted,
 }: {
   orders: ProductionOrder[];
   operations: ProductionOperation[];
-  onReload: () => Promise<void>;
+  loading: boolean;
+  onOrderSaved: (order: ProductionOrder) => void;
+  onOrderDeleted: (orderId: string) => void;
 }) {
   const { colors } = useAppTheme();
   const { showToast } = useAppStore();
@@ -1007,141 +1104,182 @@ export function ProductionOrdersManageView({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
   const [qrOrder, setQrOrder] = useState<ProductionOrder | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const visible = useMemo(
     () => (filterType === 'all' ? orders : orders.filter((o) => o.orderType === filterType)),
     [orders, filterType]
   );
 
-  const handleDeleteOrder = async (ord: ProductionOrder) => {
-    try {
-      const res = await portalApi.deleteProductionOrder(ord.id);
-      haptics.warning();
-      showToast(res.message, 'info');
-      await onReload();
-    } catch (err) {
-      showToast('Không xóa được đơn hàng', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
-    }
-  };
+  const handleDeleteOrder = useCallback(
+    async (ord: ProductionOrder) => {
+      if (deletingId) return;
+      setDeletingId(ord.id);
+      try {
+        const res = await portalApi.deleteProductionOrder(ord.id);
+        haptics.warning();
+        showToast(res.message, 'info');
+        onOrderDeleted(ord.id);
+      } catch (err) {
+        showToast('Không xóa được đơn hàng', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [deletingId, onOrderDeleted, showToast]
+  );
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
-      <View style={styles.toolbarRow}>
-        <View style={styles.chipRow}>
-          {[
-            { k: 'all' as const, l: `Tất cả (${orders.length})` },
-            { k: 'may' as const, l: 'Đơn May' },
-            { k: 'wash' as const, l: 'Đơn Wash' },
-          ].map((x) => {
-            const active = filterType === x.k;
-            return (
-              <AnimatedPressable
-                key={x.k}
-                onPress={() => setFilterType(x.k)}
-                style={[
-                  styles.chip,
-                  { backgroundColor: active ? colors.navy : colors.surface, borderColor: active ? colors.navy : colors.surfaceBorder },
-                ]}>
-                <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>{x.l}</Text>
-              </AnimatedPressable>
-            );
-          })}
-        </View>
-
-        <AnimatedPressable
-          onPress={() => {
-            setEditingOrder(null);
-            setModalOpen(true);
-          }}
-          style={[styles.addBtn, { backgroundColor: colors.navy }]}>
-          <Plus size={16} color={colors.onNavy} />
-          <Text style={[styles.addBtnText, { color: colors.onNavy }]}>Tạo đơn hàng</Text>
-        </AnimatedPressable>
+  const ordersHeaderElement = (
+    <View style={styles.toolbarRow}>
+      <View style={styles.chipRow}>
+        {[
+          { k: 'all' as const, l: `Tất cả (${orders.length})` },
+          { k: 'may' as const, l: 'Đơn May' },
+          { k: 'wash' as const, l: 'Đơn Wash' },
+        ].map((x) => {
+          const active = filterType === x.k;
+          return (
+            <AnimatedPressable
+              key={x.k}
+              onPress={() => setFilterType(x.k)}
+              style={[
+                styles.chip,
+                { backgroundColor: active ? colors.navy : colors.surface, borderColor: active ? colors.navy : colors.surfaceBorder },
+              ]}>
+              <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>{x.l}</Text>
+            </AnimatedPressable>
+          );
+        })}
       </View>
 
-      {visible.map((ord) => {
-        const meta = orderStatusMeta(ord.status, colors);
-        return (
-          <View
-            key={ord.id}
-            style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-            <View style={styles.orderHead}>
-              <View style={styles.orderHeadLeft}>
-                <View style={styles.orderPillTop}>
-                  <View
-                    style={[
-                      styles.typeTag,
-                      { backgroundColor: ord.orderType === 'may' ? colors.navy : '#0D9488' },
-                    ]}>
-                    <Text style={styles.typeTagText}>{ord.orderType === 'may' ? 'MAY' : 'WASH'}</Text>
-                  </View>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>{ord.orderCode}</Text>
-                  <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
-                    <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
-                  </View>
+      <AnimatedPressable
+        onPress={() => {
+          setEditingOrder(null);
+          setModalOpen(true);
+        }}
+        style={[styles.addBtn, { backgroundColor: colors.navy }]}>
+        <Plus size={16} color={colors.onNavy} />
+        <Text style={[styles.addBtnText, { color: colors.onNavy }]}>Tạo đơn hàng</Text>
+      </AnimatedPressable>
+    </View>
+  );
+
+  const keyExtractor = useCallback((ord: ProductionOrder) => ord.id, []);
+
+  const renderOrderItem = useCallback(
+    ({ item: ord }: { item: ProductionOrder }) => {
+      const meta = orderStatusMeta(ord.status, colors);
+      return (
+        <View
+          style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+          <View style={styles.orderHead}>
+            <View style={styles.orderHeadLeft}>
+              <View style={styles.orderPillTop}>
+                <View
+                  style={[
+                    styles.typeTag,
+                    { backgroundColor: ord.orderType === 'may' ? colors.navy : '#0D9488' },
+                  ]}>
+                  <Text style={styles.typeTagText}>{ord.orderType === 'may' ? 'MAY' : 'WASH'}</Text>
                 </View>
-                <Text style={[styles.logSub, { color: colors.textSecondary }]}>
-                  Mã hàng: {ord.styleCode || '—'} · Khách: {ord.customerName || '—'} · SL đơn:{' '}
-                  <Text style={{ fontWeight: '800' }}>{ord.targetQty}</Text>
-                </Text>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>{ord.orderCode}</Text>
+                <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
+                  <Text style={[styles.statusBadgeText, { color: meta.text }]}>{meta.label}</Text>
+                </View>
               </View>
-              <View style={styles.empActions}>
-                <AnimatedPressable
-                  onPress={() => setQrOrder(ord)}
-                  style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
-                  <QrCode size={15} color={colors.accent} />
-                </AnimatedPressable>
-                <AnimatedPressable
-                  onPress={() => {
-                    setEditingOrder(ord);
-                    setModalOpen(true);
-                  }}
-                  style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
-                  <Pencil size={15} color={colors.accent} />
-                </AnimatedPressable>
-                <AnimatedPressable
-                  onPress={() => void handleDeleteOrder(ord)}
-                  style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
-                  <Trash2 size={15} color={colors.dangerText} />
-                </AnimatedPressable>
-              </View>
+              <Text style={[styles.logSub, { color: colors.textSecondary }]}>
+                Mã hàng: {ord.styleCode || '—'} · Khách: {ord.customerName || '—'} · SL đơn:{' '}
+                <Text style={{ fontWeight: '800' }}>{ord.targetQty}</Text>
+              </Text>
             </View>
-
-            {/* Progress bar */}
-            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceBorder }]}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${ord.progressPct}%`, backgroundColor: colors.accent },
-                ]}
-              />
+            <View style={styles.empActions}>
+              <AnimatedPressable
+                onPress={() => setQrOrder(ord)}
+                style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <QrCode size={15} color={colors.accent} />
+              </AnimatedPressable>
+              <AnimatedPressable
+                onPress={() => {
+                  setEditingOrder(ord);
+                  setModalOpen(true);
+                }}
+                style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <Pencil size={15} color={colors.accent} />
+              </AnimatedPressable>
+              <AnimatedPressable
+                loading={deletingId === ord.id}
+                disabled={Boolean(deletingId)}
+                loadingColor={colors.dangerText}
+                onPress={() => void handleDeleteOrder(ord)}
+                style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
+                <Trash2 size={15} color={colors.dangerText} />
+              </AnimatedPressable>
             </View>
-            <Text style={[styles.logNote, { color: colors.textMuted }]}>
-              Tiến độ duyệt: {ord.progressPct}% · Tổng giá trị đã duyệt: {fmtVnd(ord.totalApprovedAmount)}
-            </Text>
-
-            {ord.operations.map((op) => (
-              <View
-                key={op.id}
-                style={[styles.opSummaryLine, { backgroundColor: colors.surfaceElevated }]}>
-                <Text style={[styles.opSummaryName, { color: colors.text }]} numberOfLines={1}>
-                  #{op.stt} · {op.operationCode} — {op.operationName}
-                </Text>
-                <Text style={[styles.opSummaryQty, { color: colors.accent }]}>
-                  {op.approvedQty}/{op.targetQty} ({fmtVnd(op.unitPrice)})
-                </Text>
-              </View>
-            ))}
           </View>
-        );
-      })}
+
+          {/* Progress bar */}
+          <View style={[styles.progressTrack, { backgroundColor: colors.surfaceBorder }]}>
+            <View
+              style={[
+                styles.progressFill,
+                { width: `${ord.progressPct}%`, backgroundColor: colors.accent },
+              ]}
+            />
+          </View>
+          <Text style={[styles.logNote, { color: colors.textMuted }]}>
+            Tiến độ duyệt: {ord.progressPct}% · Tổng giá trị đã duyệt: {fmtVnd(ord.totalApprovedAmount)}
+          </Text>
+
+          {ord.operations.map((op) => (
+            <View
+              key={op.id}
+              style={[styles.opSummaryLine, { backgroundColor: colors.surfaceElevated }]}>
+              <Text style={[styles.opSummaryName, { color: colors.text }]} numberOfLines={1}>
+                #{op.stt} · {op.operationCode} — {op.operationName}
+              </Text>
+              <Text style={[styles.opSummaryQty, { color: colors.accent }]}>
+                {op.approvedQty}/{op.targetQty} ({fmtVnd(op.unitPrice)})
+              </Text>
+            </View>
+          ))}
+        </View>
+      );
+    },
+    [colors, deletingId, handleDeleteOrder]
+  );
+
+  return (
+    <View style={styles.flexOne}>
+      <FlatList
+        data={visible}
+        keyExtractor={keyExtractor}
+        renderItem={renderOrderItem}
+        ListHeaderComponent={ordersHeaderElement}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.loadingStateRow}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[styles.emptyHint, { color: colors.textMuted }]}>Đang tải danh sách đơn hàng...</Text>
+            </View>
+          ) : (
+            <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
+              Chưa có đơn hàng nào.
+            </Text>
+          )
+        }
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        contentContainerStyle={styles.scrollBody}
+      />
 
       <OrderFormModal
         visible={modalOpen}
         editingOrder={editingOrder}
         operations={operations}
         onClose={() => setModalOpen(false)}
-        onSaved={onReload}
+        onSaved={onOrderSaved}
       />
 
       <Modal visible={Boolean(qrOrder)} transparent animationType="fade" onRequestClose={() => setQrOrder(null)}>
@@ -1157,7 +1295,7 @@ export function ProductionOrdersManageView({
           </View>
         </Pressable>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -1166,10 +1304,16 @@ export function ProductionOrdersManageView({
 // =========================================================================
 export function OperationsCatalogView({
   operations,
-  onReload,
+  loading,
+  onOperationSaved,
+  onOperationDeleted,
+  onReloadOperations,
 }: {
   operations: ProductionOperation[];
-  onReload: () => Promise<void>;
+  loading: boolean;
+  onOperationSaved: (op: ProductionOperation) => void;
+  onOperationDeleted: (opId: string) => void;
+  onReloadOperations: () => Promise<void>;
 }) {
   const { colors } = useAppTheme();
   const { showToast } = useAppStore();
@@ -1186,17 +1330,22 @@ export function OperationsCatalogView({
   const [unitPrice, setUnitPrice] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [excelBusy, setExcelBusy] = useState<'template' | 'export' | 'import' | null>(null);
 
-  const openModal = (op: ProductionOperation | null) => {
-    setEditingOp(op);
-    setStt(op ? String(op.stt) : '');
-    setCode(op?.code ?? '');
-    setName(op?.name ?? '');
-    setCategory(op?.category ?? (catFilter === 'wash' ? 'wash' : 'may'));
-    setUnitPrice(op ? String(op.unitPrice) : '');
-    setNote(op?.note ?? '');
-    setModalOpen(true);
-  };
+  const openModal = useCallback(
+    (op: ProductionOperation | null) => {
+      setEditingOp(op);
+      setStt(op ? String(op.stt) : '');
+      setCode(op?.code ?? '');
+      setName(op?.name ?? '');
+      setCategory(op?.category ?? (catFilter === 'wash' ? 'wash' : 'may'));
+      setUnitPrice(op ? String(op.unitPrice) : '');
+      setNote(op?.note ?? '');
+      setModalOpen(true);
+    },
+    [catFilter]
+  );
 
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
@@ -1229,7 +1378,7 @@ export function OperationsCatalogView({
       haptics.success();
       showToast(res.message, 'success');
       setModalOpen(false);
-      await onReload();
+      onOperationSaved(res.operation);
     } catch (err) {
       haptics.error();
       showToast('Lưu thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
@@ -1238,28 +1387,37 @@ export function OperationsCatalogView({
     }
   };
 
-  const handleDelete = async (op: ProductionOperation) => {
-    const run = async () => {
-      try {
-        const res = await portalApi.deleteProductionOperation(op.id);
-        haptics.warning();
-        showToast(res.message, 'info');
-        await onReload();
-      } catch (err) {
-        showToast('Xóa thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+  const handleDelete = useCallback(
+    async (op: ProductionOperation) => {
+      if (deletingId) return;
+      const run = async () => {
+        setDeletingId(op.id);
+        try {
+          const res = await portalApi.deleteProductionOperation(op.id);
+          haptics.warning();
+          showToast(res.message, 'info');
+          onOperationDeleted(op.id);
+        } catch (err) {
+          showToast('Xóa thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+        } finally {
+          setDeletingId(null);
+        }
+      };
+      if (Platform.OS === 'web') {
+        void run();
+        return;
       }
-    };
-    if (Platform.OS === 'web') {
-      void run();
-      return;
-    }
-    Alert.alert('Xóa công đoạn', `Xóa ${op.code} — ${op.name}?`, [
-      { text: 'Hủy', style: 'cancel' },
-      { text: 'Xóa', style: 'destructive', onPress: () => void run() },
-    ]);
-  };
+      Alert.alert('Xóa công đoạn', `Xóa ${op.code} — ${op.name}?`, [
+        { text: 'Hủy', style: 'cancel' },
+        { text: 'Xóa', style: 'destructive', onPress: () => void run() },
+      ]);
+    },
+    [deletingId, onOperationDeleted, showToast]
+  );
 
   const handleExportTemplate = async (template: boolean) => {
+    if (excelBusy) return;
+    setExcelBusy(template ? 'template' : 'export');
     try {
       const res = await portalApi.exportProductionOperationsXlsx({
         template,
@@ -1273,10 +1431,14 @@ export function OperationsCatalogView({
       showToast('Đã xuất Excel công đoạn', 'success', filename);
     } catch (err) {
       showToast('Xuất Excel thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+    } finally {
+      setExcelBusy(null);
     }
   };
 
   const handleImportExcel = async () => {
+    if (excelBusy) return;
+    setExcelBusy('import');
     try {
       const picked = await DocumentPicker.getDocumentAsync({
         type: [
@@ -1294,14 +1456,16 @@ export function OperationsCatalogView({
       });
       haptics.success();
       showToast(res.message, res.errorCount > 0 ? 'warning' : 'success');
-      await onReload();
+      await onReloadOperations();
     } catch (err) {
       showToast('Nhập Excel thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+    } finally {
+      setExcelBusy(null);
     }
   };
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
+  const catalogHeaderElement = (
+    <View style={styles.listHeaderBlock}>
       <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
         <Search size={16} color={colors.textMuted} />
         <TextInput
@@ -1343,55 +1507,108 @@ export function OperationsCatalogView({
 
       <View style={styles.excelMiniRow}>
         <AnimatedPressable
+          loading={excelBusy === 'template'}
+          disabled={excelBusy !== null}
+          loadingColor={colors.accent}
+          loadingLabel="Đang tải..."
+          loadingTextStyle={[styles.excelMiniText, { color: colors.text }]}
           onPress={() => void handleExportTemplate(true)}
           style={[styles.excelMiniBtn, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
           <FileSpreadsheet size={14} color={colors.accent} />
           <Text style={[styles.excelMiniText, { color: colors.text }]}>File mẫu</Text>
         </AnimatedPressable>
         <AnimatedPressable
+          loading={excelBusy === 'export'}
+          disabled={excelBusy !== null}
+          loadingColor={colors.accent}
+          loadingLabel="Đang xuất..."
+          loadingTextStyle={[styles.excelMiniText, { color: colors.text }]}
           onPress={() => void handleExportTemplate(false)}
           style={[styles.excelMiniBtn, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
           <Download size={14} color={colors.accent} />
           <Text style={[styles.excelMiniText, { color: colors.text }]}>Xuất Excel</Text>
         </AnimatedPressable>
         <AnimatedPressable
+          loading={excelBusy === 'import'}
+          disabled={excelBusy !== null}
+          loadingColor={colors.accent}
+          loadingLabel="Đang nhập..."
+          loadingTextStyle={[styles.excelMiniText, { color: colors.onSoftNavy }]}
           onPress={() => void handleImportExcel()}
           style={[styles.excelMiniBtn, { backgroundColor: colors.navySoft, borderColor: colors.accent }]}>
           <Upload size={14} color={colors.accent} />
           <Text style={[styles.excelMiniText, { color: colors.onSoftNavy }]}>Nhập Excel</Text>
         </AnimatedPressable>
       </View>
+    </View>
+  );
 
-      {filtered.map((op) => (
-        <View
-          key={op.id}
-          style={[styles.logCard, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <View style={styles.logTop}>
-            <View style={styles.logLeft}>
-              <View style={styles.orderPillTop}>
-                <View style={[styles.typeTag, { backgroundColor: op.category === 'may' ? colors.navy : '#0D9488' }]}>
-                  <Text style={styles.typeTagText}>{op.category === 'may' ? 'MAY' : 'WASH'}</Text>
-                </View>
-                <Text style={[styles.logTitle, { color: colors.text }]}>
-                  STT {op.stt} · {op.code} — {op.name}
-                </Text>
+  const keyExtractor = useCallback((op: ProductionOperation) => op.id, []);
+
+  const renderOperationItem = useCallback(
+    ({ item: op }: { item: ProductionOperation }) => (
+      <View
+        style={[styles.logCard, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+        <View style={styles.logTop}>
+          <View style={styles.logLeft}>
+            <View style={styles.orderPillTop}>
+              <View style={[styles.typeTag, { backgroundColor: op.category === 'may' ? colors.navy : '#0D9488' }]}>
+                <Text style={styles.typeTagText}>{op.category === 'may' ? 'MAY' : 'WASH'}</Text>
               </View>
-              <Text style={[styles.logSub, { color: colors.accent, fontWeight: '800' }]}>
-                Đơn giá: {fmtVnd(op.unitPrice)}
+              <Text style={[styles.logTitle, { color: colors.text }]}>
+                STT {op.stt} · {op.code} — {op.name}
               </Text>
-              {op.note ? <Text style={[styles.logNote, { color: colors.textMuted }]}>Ghi chú: {op.note}</Text> : null}
             </View>
-            <View style={styles.empActions}>
-              <AnimatedPressable onPress={() => openModal(op)} style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
-                <Pencil size={14} color={colors.accent} />
-              </AnimatedPressable>
-              <AnimatedPressable onPress={() => void handleDelete(op)} style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
-                <Trash2 size={14} color={colors.dangerText} />
-              </AnimatedPressable>
-            </View>
+            <Text style={[styles.logSub, { color: colors.accent, fontWeight: '800' }]}>
+              Đơn giá: {fmtVnd(op.unitPrice)}
+            </Text>
+            {op.note ? <Text style={[styles.logNote, { color: colors.textMuted }]}>Ghi chú: {op.note}</Text> : null}
+          </View>
+          <View style={styles.empActions}>
+            <AnimatedPressable onPress={() => openModal(op)} style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
+              <Pencil size={14} color={colors.accent} />
+            </AnimatedPressable>
+            <AnimatedPressable
+              loading={deletingId === op.id}
+              disabled={Boolean(deletingId)}
+              loadingColor={colors.dangerText}
+              onPress={() => void handleDelete(op)}
+              style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
+              <Trash2 size={14} color={colors.dangerText} />
+            </AnimatedPressable>
           </View>
         </View>
-      ))}
+      </View>
+    ),
+    [colors, deletingId, handleDelete, openModal]
+  );
+
+  return (
+    <View style={styles.flexOne}>
+      <FlatList
+        data={filtered}
+        keyExtractor={keyExtractor}
+        renderItem={renderOperationItem}
+        ListHeaderComponent={catalogHeaderElement}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.loadingStateRow}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text style={[styles.emptyHint, { color: colors.textMuted }]}>Đang tải danh mục công đoạn...</Text>
+            </View>
+          ) : (
+            <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
+              Chưa có công đoạn phù hợp.
+            </Text>
+          )
+        }
+        keyboardShouldPersistTaps="handled"
+        removeClippedSubviews={false}
+        initialNumToRender={14}
+        maxToRenderPerBatch={14}
+        windowSize={7}
+        contentContainerStyle={styles.scrollBody}
+      />
 
       <Modal visible={modalOpen} animationType="slide" onRequestClose={() => setModalOpen(false)}>
         <KeyboardAvoidingView
@@ -1498,18 +1715,25 @@ export function OperationsCatalogView({
               styles.modalFooter,
               { paddingBottom: Math.max(14, insets.bottom), backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder },
             ]}>
-            <AnimatedPressable onPress={() => setModalOpen(false)} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+            <AnimatedPressable
+              disabled={submitting}
+              onPress={() => setModalOpen(false)}
+              style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
               <Text style={styles.primaryBtnText}>Hủy</Text>
             </AnimatedPressable>
-            <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
-              <Text style={[styles.primaryBtnText, { color: colors.onNavy }]}>
-                {submitting ? 'Đang lưu...' : 'Lưu công đoạn'}
-              </Text>
+            <AnimatedPressable
+              loading={submitting}
+              loadingColor={colors.onNavy}
+              loadingLabel="Đang lưu..."
+              loadingTextStyle={[styles.primaryBtnText, { color: colors.onNavy }]}
+              onPress={handleSave}
+              style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+              <Text style={[styles.primaryBtnText, { color: colors.onNavy }]}>Lưu công đoạn</Text>
             </AnimatedPressable>
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -1598,4 +1822,7 @@ const styles = StyleSheet.create({
   modalBody: { padding: 16, gap: 10 },
   modalFooter: { padding: 14, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 10 },
   footerBtn: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  flexOne: { flex: 1 },
+  listHeaderBlock: { gap: 12 },
+  loadingStateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 18 },
 });

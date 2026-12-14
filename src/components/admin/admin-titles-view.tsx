@@ -1,6 +1,7 @@
 import { Check, Plus, ShieldCheck, X } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -31,6 +32,7 @@ function CreateTitleModalInner({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState('');
   const [permissions, setPermissions] = useState<PermissionKey[]>([]);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const togglePerm = (perm: PermissionKey) => {
     haptics.light();
@@ -40,28 +42,35 @@ function CreateTitleModalInner({ onClose }: { onClose: () => void }) {
   };
 
   const handleSave = async () => {
-    const baseRole: UserRole = permissions.includes('admin:hr')
-      ? 'admin'
-      : permissions.includes('ot:approve')
-        ? 'approver'
-        : permissions.includes('ot:create')
-          ? 'cut_leader'
-          : 'worker';
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const baseRole: UserRole = permissions.includes('admin:hr')
+        ? 'admin'
+        : permissions.includes('ot:approve')
+          ? 'approver'
+          : permissions.includes('ot:create')
+            ? 'cut_leader'
+            : 'worker';
 
-    const res = await createJobTitle({
-      code,
-      name,
-      baseRole,
-      permissions,
-      description,
-    });
-    if (!res.ok) {
-      haptics.error();
-      setError(res.message);
-      return;
+      const res = await createJobTitle({
+        code,
+        name,
+        baseRole,
+        permissions,
+        description,
+      });
+      if (!res.ok) {
+        haptics.error();
+        setError(res.message);
+        return;
+      }
+      haptics.success();
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-    haptics.success();
-    onClose();
   };
 
   return (
@@ -164,10 +173,19 @@ function CreateTitleModalInner({ onClose }: { onClose: () => void }) {
             borderTopColor: colors.surfaceBorder,
           },
         ]}>
-        <AnimatedPressable onPress={onClose} style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
+        <AnimatedPressable
+          disabled={submitting}
+          onPress={onClose}
+          style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
           <Text style={styles.footerBtnText}>Hủy</Text>
         </AnimatedPressable>
-        <AnimatedPressable onPress={handleSave} style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor={colors.onNavy}
+          loadingLabel="Đang lưu..."
+          loadingTextStyle={[styles.footerBtnText, { color: colors.onNavy }]}
+          onPress={handleSave}
+          style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
           <Text style={[styles.footerBtnText, { color: colors.onNavy }]}>Lưu chức vụ</Text>
         </AnimatedPressable>
       </View>
@@ -179,6 +197,18 @@ export function AdminTitlesView() {
   const { colors, isDark } = useAppTheme();
   const { state, toggleTitlePermission } = useAppStore();
   const [modalOpen, setModalOpen] = useState(false);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+
+  const handleTogglePerm = async (titleId: string, perm: PermissionKey) => {
+    if (togglingKey) return;
+    const key = `${titleId}:${perm}`;
+    setTogglingKey(key);
+    try {
+      await toggleTitlePermission(titleId, perm);
+    } finally {
+      setTogglingKey(null);
+    }
+  };
 
   return (
     <ScrollView
@@ -237,10 +267,13 @@ export function AdminTitlesView() {
             <View style={styles.permGrid}>
               {VISIBLE_PERMISSIONS.map((perm) => {
                 const enabled = title.permissions.includes(perm);
+                const chipKey = `${title.id}:${perm}`;
+                const isToggling = togglingKey === chipKey;
                 return (
                   <AnimatedPressable
                     key={perm}
-                    onPress={() => toggleTitlePermission(title.id, perm)}
+                    disabled={togglingKey !== null}
+                    onPress={() => void handleTogglePerm(title.id, perm)}
                     style={[
                       styles.permChip,
                       {
@@ -248,7 +281,11 @@ export function AdminTitlesView() {
                         borderColor: enabled ? colors.accent : colors.surfaceBorder,
                       },
                     ]}>
-                    {enabled && <Check size={12} color={colors.accent} strokeWidth={2.8} />}
+                    {isToggling ? (
+                      <ActivityIndicator size="small" color={enabled ? colors.accent : colors.textMuted} />
+                    ) : (
+                      enabled && <Check size={12} color={colors.accent} strokeWidth={2.8} />
+                    )}
                     <Text
                       style={[
                         styles.permChipText,

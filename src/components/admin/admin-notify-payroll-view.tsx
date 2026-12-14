@@ -12,9 +12,9 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -41,12 +41,17 @@ function fmtVnd(amount = 0): string {
   return `${Math.round(amount).toLocaleString('vi-VN')} đ`;
 }
 
+const sentAnnouncementsCache = new Map<string, SentAnnouncement[]>();
+const payrollMonthCache = new Map<string, { payslips: Payslip[]; totalNet: number }>();
+const VALID_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 // =========================================================================
 // 1. GỬI & QUẢN LÝ THÔNG BÁO NỘI BỘ (IN-APP + PUSH)
 // =========================================================================
 export function AdminNotificationsView() {
   const { colors } = useAppTheme();
   const { state, showToast } = useAppStore();
+  const sessionCode = state.session?.employeeCode ?? '';
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -57,29 +62,51 @@ export function AdminNotificationsView() {
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
   const [isPinned, setIsPinned] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [sentList, setSentList] = useState<SentAnnouncement[]>([]);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [sentList, setSentList] = useState<SentAnnouncement[]>(
+    () => (sessionCode ? sentAnnouncementsCache.get(sessionCode) ?? [] : [])
+  );
+  const [loadedCode, setLoadedCode] = useState<string>(() =>
+    sessionCode && sentAnnouncementsCache.has(sessionCode) ? sessionCode : ''
+  );
+
+  const cachedSent = sessionCode ? sentAnnouncementsCache.get(sessionCode) : undefined;
+  const displaySentList = useMemo(
+    () => (loadedCode === sessionCode ? sentList : cachedSent ?? []),
+    [loadedCode, sessionCode, sentList, cachedSent]
+  );
+  const loadingSent = Boolean(sessionCode) && loadedCode !== sessionCode && !cachedSent;
 
   const loadSent = useCallback(async () => {
+    if (!sessionCode) return;
     try {
       const res = await portalApi.getSentAnnouncements(50);
+      sentAnnouncementsCache.set(sessionCode, res.announcements);
       setSentList(res.announcements);
+      setLoadedCode(sessionCode);
     } catch {
       // ignore
     }
-  }, []);
+  }, [sessionCode]);
 
   useEffect(() => {
+    if (!sessionCode) return;
     let active = true;
     portalApi
       .getSentAnnouncements(50)
       .then((res) => {
-        if (active) setSentList(res.announcements);
+        if (!active) return;
+        sentAnnouncementsCache.set(sessionCode, res.announcements);
+        setSentList(res.announcements);
+        setLoadedCode(sessionCode);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLoadedCode(sessionCode);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [sessionCode]);
 
   const handleSend = async () => {
     if (submitting) return;
@@ -122,18 +149,31 @@ export function AdminNotificationsView() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      const res = await portalApi.deleteAnnouncement(id);
-      showToast(res.message, 'info');
-      await loadSent();
-    } catch {
-      // ignore
-    }
-  };
+  const handleDelete = useCallback(
+    async (id: string) => {
+      if (deletingId) return;
+      setDeletingId(id);
+      try {
+        const res = await portalApi.deleteAnnouncement(id);
+        showToast(res.message, 'info');
+        setSentList((prev) => {
+          const base = loadedCode === sessionCode ? prev : cachedSent ?? [];
+          const next = base.filter((x) => x.id !== id);
+          if (sessionCode) sentAnnouncementsCache.set(sessionCode, next);
+          return next;
+        });
+        setLoadedCode(sessionCode);
+      } catch {
+        // ignore
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [cachedSent, deletingId, loadedCode, sessionCode, showToast]
+  );
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody} keyboardShouldPersistTaps="handled">
+  const notifyHeaderElement = (
+    <View style={styles.headerBlock}>
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
         <View style={styles.titleRow}>
           <Bell size={17} color={colors.accent} />
@@ -284,32 +324,65 @@ export function AdminNotificationsView() {
           <Text style={[styles.chipText, { color: colors.text }]}>Ghim thông báo lên đầu hộp thư</Text>
         </Pressable>
 
-        <AnimatedPressable onPress={handleSend} style={[styles.primaryBtn, { backgroundColor: colors.navy }]}>
+        <AnimatedPressable
+          loading={submitting}
+          loadingColor="#FFFFFF"
+          loadingLabel="Đang gửi..."
+          loadingTextStyle={styles.primaryBtnText}
+          onPress={handleSend}
+          style={[styles.primaryBtn, { backgroundColor: colors.navy }]}>
           <Send size={16} color="#FFFFFF" />
-          <Text style={styles.primaryBtnText}>
-            {submitting ? 'Đang gửi...' : 'Gửi Thông báo (In-app + Push)'}
-          </Text>
+          <Text style={styles.primaryBtnText}>Gửi Thông báo (In-app + Push)</Text>
         </AnimatedPressable>
       </View>
 
-      <Text style={[styles.sectionTitle, { color: colors.text }]}>
-        Thông báo đã phát hành ({sentList.length})
-      </Text>
-      {sentList.map((a) => (
-        <View key={a.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <View style={styles.cardTop}>
-            <Text style={[styles.cardTitle, { color: colors.text, flex: 1 }]}>{a.title}</Text>
-            <AnimatedPressable onPress={() => void handleDelete(a.id)} style={[styles.miniBtn, { backgroundColor: colors.dangerSoft }]}>
-              <Trash2 size={14} color={colors.dangerText} />
-            </AnimatedPressable>
-          </View>
-          <Text style={[styles.bodyText, { color: colors.textSecondary }]}>{a.body}</Text>
-          <Text style={[styles.metaText, { color: colors.accent }]}>
-            Nhóm: {a.targetValue || a.targetType} · Đã xem: {a.readCount}/{a.recipientCount} · {a.createdAt.slice(0, 16).replace('T', ' ')}
-          </Text>
+      <View style={styles.titleRow}>
+        <Text style={[styles.sectionTitle, { color: colors.text, flex: 1 }]}>
+          Thông báo đã phát hành ({displaySentList.length})
+        </Text>
+        {loadingSent ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+      </View>
+    </View>
+  );
+
+  const keyExtractor = useCallback((a: SentAnnouncement) => a.id, []);
+
+  const renderSentItem = useCallback(
+    ({ item: a }: { item: SentAnnouncement }) => (
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+        <View style={styles.cardTop}>
+          <Text style={[styles.cardTitle, { color: colors.text, flex: 1 }]}>{a.title}</Text>
+          <AnimatedPressable
+            loading={deletingId === a.id}
+            disabled={Boolean(deletingId)}
+            loadingColor={colors.dangerText}
+            onPress={() => void handleDelete(a.id)}
+            style={[styles.miniBtn, { backgroundColor: colors.dangerSoft }]}>
+            <Trash2 size={14} color={colors.dangerText} />
+          </AnimatedPressable>
         </View>
-      ))}
-    </ScrollView>
+        <Text style={[styles.bodyText, { color: colors.textSecondary }]}>{a.body}</Text>
+        <Text style={[styles.metaText, { color: colors.accent }]}>
+          Nhóm: {a.targetValue || a.targetType} · Đã xem: {a.readCount}/{a.recipientCount} · {a.createdAt.slice(0, 16).replace('T', ' ')}
+        </Text>
+      </View>
+    ),
+    [colors, deletingId, handleDelete]
+  );
+
+  return (
+    <FlatList
+      data={displaySentList}
+      keyExtractor={keyExtractor}
+      renderItem={renderSentItem}
+      ListHeaderComponent={notifyHeaderElement}
+      keyboardShouldPersistTaps="handled"
+      removeClippedSubviews={false}
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      contentContainerStyle={styles.scrollBody}
+    />
   );
 }
 
@@ -320,12 +393,35 @@ export function AdminPayrollView() {
   const { colors } = useAppTheme();
   const { state, showToast } = useAppStore();
   const insets = useSafeAreaInsets();
+  const sessionCode = state.session?.employeeCode ?? '';
 
   const [month, setMonth] = useState(state.serverToday.slice(0, 7));
   const [otRateDefault, setOtRateDefault] = useState('');
-  const [payslips, setPayslips] = useState<Payslip[]>([]);
-  const [totalNet, setTotalNet] = useState(0);
+  const trimmedMonth = month.trim();
+  const cacheKey = sessionCode && VALID_MONTH_RE.test(trimmedMonth) ? `${sessionCode}:${trimmedMonth}` : '';
+  const [payslips, setPayslips] = useState<Payslip[]>(() => {
+    const initialKey = `${sessionCode}:${state.serverToday.slice(0, 7)}`;
+    return payrollMonthCache.get(initialKey)?.payslips ?? [];
+  });
+  const [totalNet, setTotalNet] = useState(() => {
+    const initialKey = `${sessionCode}:${state.serverToday.slice(0, 7)}`;
+    return payrollMonthCache.get(initialKey)?.totalNet ?? 0;
+  });
+  const [loadedKey, setLoadedKey] = useState<string>(() => {
+    const initialKey = `${sessionCode}:${state.serverToday.slice(0, 7)}`;
+    return sessionCode && payrollMonthCache.has(initialKey) ? initialKey : '';
+  });
+  const [fetchingKey, setFetchingKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const cachedEntry = cacheKey ? payrollMonthCache.get(cacheKey) : undefined;
+  const displayPayslips = useMemo(
+    () => (cacheKey && loadedKey === cacheKey ? payslips : cachedEntry?.payslips ?? []),
+    [cacheKey, loadedKey, payslips, cachedEntry]
+  );
+  const displayTotalNet = cacheKey && loadedKey === cacheKey ? totalNet : cachedEntry?.totalNet ?? 0;
+  const isLoading = loading || (Boolean(cacheKey) && (fetchingKey === cacheKey || (loadedKey !== cacheKey && !cachedEntry)));
+  const [busyAction, setBusyAction] = useState<'calc' | 'publish' | 'export' | 'saveEdit' | null>(null);
   const [editing, setEditing] = useState<Payslip | null>(null);
   const [editBase, setEditBase] = useState('0');
   const [editAllowance, setEditAllowance] = useState('0');
@@ -334,34 +430,57 @@ export function AdminPayrollView() {
   const [editNote, setEditNote] = useState('');
 
   const loadMonth = useCallback(async () => {
+    if (!cacheKey) return;
     setLoading(true);
     try {
-      const res = await portalApi.getPayrollList({ month });
+      const res = await portalApi.getPayrollList({ month: trimmedMonth });
+      payrollMonthCache.set(cacheKey, {
+        payslips: res.payslips,
+        totalNet: res.totalNetSalary,
+      });
       setPayslips(res.payslips);
       setTotalNet(res.totalNetSalary);
+      setLoadedKey(cacheKey);
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [cacheKey, trimmedMonth]);
 
   useEffect(() => {
+    if (!cacheKey) return;
     let active = true;
-    portalApi
-      .getPayrollList({ month })
-      .then((res) => {
-        if (!active) return;
-        setPayslips(res.payslips);
-        setTotalNet(res.totalNetSalary);
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      setFetchingKey(cacheKey);
+      portalApi
+        .getPayrollList({ month: trimmedMonth })
+        .then((res) => {
+          if (!active) return;
+          payrollMonthCache.set(cacheKey, {
+            payslips: res.payslips,
+            totalNet: res.totalNetSalary,
+          });
+          setPayslips(res.payslips);
+          setTotalNet(res.totalNetSalary);
+          setLoadedKey(cacheKey);
+        })
+        .catch(() => {
+          if (active) setLoadedKey(cacheKey);
+        })
+        .finally(() => {
+          if (active) setFetchingKey((prev) => (prev === cacheKey ? null : prev));
+        });
+    }, 350);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [month]);
+  }, [cacheKey, trimmedMonth]);
 
   const handleCalculate = async () => {
+    if (busyAction) return;
+    setBusyAction('calc');
     setLoading(true);
     try {
       const res = await portalApi.calculatePayroll({
@@ -377,10 +496,13 @@ export function AdminPayrollView() {
       showToast('Tạm tính thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
     } finally {
       setLoading(false);
+      setBusyAction(null);
     }
   };
 
   const handlePublish = async () => {
+    if (busyAction) return;
+    setBusyAction('publish');
     setLoading(true);
     try {
       const res = await portalApi.publishPayroll({ month, sendNotification: true });
@@ -392,30 +514,36 @@ export function AdminPayrollView() {
       showToast('Phát hành thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
     } finally {
       setLoading(false);
+      setBusyAction(null);
     }
   };
 
   const handleExport = async () => {
+    if (busyAction) return;
+    setBusyAction('export');
     try {
       const res = await portalApi.exportPayrollXlsx(month);
       const filename = await saveAndShareBinaryFile(res, `Bảng lương ${month}`);
       showToast('Đã xuất Excel bảng lương', 'success', filename);
     } catch (err) {
       showToast('Xuất Excel thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const openEdit = (p: Payslip) => {
+  const openEdit = useCallback((p: Payslip) => {
     setEditing(p);
     setEditBase(String(p.baseSalary ?? 0));
     setEditAllowance(String(p.allowance ?? 0));
     setEditBonus(String(p.bonus ?? 0));
     setEditDeduction(String(p.deduction ?? 0));
     setEditNote(p.note ?? '');
-  };
+  }, []);
 
   const saveEdit = async () => {
-    if (!editing) return;
+    if (!editing || busyAction) return;
+    setBusyAction('saveEdit');
     try {
       const res = await portalApi.updatePayslip(editing.id, {
         baseSalary: Number(editBase) || 0,
@@ -427,127 +555,178 @@ export function AdminPayrollView() {
       haptics.success();
       showToast(res.message, 'success');
       setEditing(null);
-      await loadMonth();
+      setPayslips((prev) => {
+        const base = cacheKey && loadedKey === cacheKey ? prev : cachedEntry?.payslips ?? [];
+        const next = base.map((x) => (x.id === res.payslip.id ? res.payslip : x));
+        const nextTotalNet = Math.round(next.reduce((s, p) => s + (p.netSalary ?? 0), 0) * 100) / 100;
+        setTotalNet(nextTotalNet);
+        if (cacheKey) {
+          payrollMonthCache.set(cacheKey, { payslips: next, totalNet: nextTotalNet });
+        }
+        return next;
+      });
+      if (cacheKey) setLoadedKey(cacheKey);
     } catch (err) {
       showToast('Cập nhật thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const totalProdAmt = useMemo(
-    () => payslips.reduce((s, p) => s + (p.productionAmount ?? 0), 0),
-    [payslips]
+    () => displayPayslips.reduce((s, p) => s + (p.productionAmount ?? 0), 0),
+    [displayPayslips]
   );
 
-  return (
-    <ScrollView contentContainerStyle={styles.scrollBody}>
-      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-        <View style={styles.titleRow}>
-          <Banknote size={17} color={colors.accent} />
-          <Text style={[styles.cardTitle, { color: colors.text }]}>
-            Kỳ lương tự tạm tính ({month})
-          </Text>
-          {loading && <ActivityIndicator size="small" color={colors.accent} />}
+  const payrollHeaderElement = (
+    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+      <View style={styles.titleRow}>
+        <Banknote size={17} color={colors.accent} />
+        <Text style={[styles.cardTitle, { color: colors.text }]}>
+          Kỳ lương tự tạm tính ({month})
+        </Text>
+        {isLoading && <ActivityIndicator size="small" color={colors.accent} />}
+      </View>
+
+      <View style={styles.twoCol}>
+        <View style={styles.col}>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Tháng (YYYY-MM)</Text>
+          <TextInput
+            value={month}
+            onChangeText={setMonth}
+            placeholder="2026-11"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder, color: colors.text }]}
+          />
         </View>
-
-        <View style={styles.twoCol}>
-          <View style={styles.col}>
-            <Text style={[styles.label, { color: colors.textSecondary }]}>Tháng (YYYY-MM)</Text>
-            <TextInput
-              value={month}
-              onChangeText={setMonth}
-              placeholder="2026-11"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder, color: colors.text }]}
-            />
-          </View>
-          <View style={styles.col}>
-            <Text style={[styles.label, { color: colors.textSecondary }]}>Đơn giá OT mặc định/giờ</Text>
-            <TextInput
-              value={otRateDefault}
-              onChangeText={setOtRateDefault}
-              keyboardType="numeric"
-              placeholder="0"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder, color: colors.text }]}
-            />
-          </View>
-        </View>
-
-        <View style={styles.btnGrid}>
-          <AnimatedPressable onPress={() => void handleCalculate()} style={[styles.halfBtn, { backgroundColor: colors.navy }]}>
-            <Calculator size={15} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>Tự tạm tính (SP + OT)</Text>
-          </AnimatedPressable>
-          <AnimatedPressable onPress={() => void handlePublish()} style={[styles.halfBtn, { backgroundColor: colors.successText }]}>
-            <Send size={15} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>Phát hành & Gửi TB</Text>
-          </AnimatedPressable>
-        </View>
-
-        <AnimatedPressable
-          onPress={() => void handleExport()}
-          style={[styles.secondaryBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
-          <Download size={15} color={colors.accent} />
-          <Text style={[styles.chipText, { color: colors.text }]}>
-            Xuất Excel bảng lương tháng {month}
-          </Text>
-        </AnimatedPressable>
-
-        <View style={[styles.summaryBox, { backgroundColor: colors.navySoft }]}>
-          <Text style={[styles.metaText, { color: colors.onSoftNavy }]}>
-            {payslips.length} phiếu · Tiền công đoạn: {fmtVnd(totalProdAmt)} · Tổng thực lãnh:{' '}
-            <Text style={{ fontWeight: '900' }}>{fmtVnd(totalNet)}</Text>
-          </Text>
+        <View style={styles.col}>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Đơn giá OT mặc định/giờ</Text>
+          <TextInput
+            value={otRateDefault}
+            onChangeText={setOtRateDefault}
+            keyboardType="numeric"
+            placeholder="0"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder, color: colors.text }]}
+          />
         </View>
       </View>
 
-      {payslips.map((p) => (
-        <View key={p.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-          <View style={styles.cardTop}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>
-                {p.employeeCode} · {p.employeeName}
-              </Text>
-              <Text style={[styles.metaText, { color: colors.textSecondary }]}>
-                {p.department} · {p.positionName}
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <View
-                style={[
-                  styles.badge,
-                  { backgroundColor: p.status === 'published' ? colors.successSoft : colors.warningSoft },
-                ]}>
-                <Text
-                  style={[
-                    styles.badgeText,
-                    { color: p.status === 'published' ? colors.onSoftSuccess : colors.onSoftWarning },
-                  ]}>
-                  {p.status === 'published' ? 'Đã phát hành' : 'Tạm tính'}
-                </Text>
-              </View>
-              <AnimatedPressable onPress={() => openEdit(p)} style={[styles.miniBtn, { backgroundColor: colors.surfaceElevated }]}>
-                <Pencil size={14} color={colors.accent} />
-              </AnimatedPressable>
-            </View>
-          </View>
+      <View style={styles.btnGrid}>
+        <AnimatedPressable
+          loading={busyAction === 'calc'}
+          disabled={busyAction !== null}
+          loadingColor="#FFFFFF"
+          loadingLabel="Đang tính..."
+          loadingTextStyle={styles.primaryBtnText}
+          onPress={() => void handleCalculate()}
+          style={[styles.halfBtn, { backgroundColor: colors.navy }]}>
+          <Calculator size={15} color="#FFFFFF" />
+          <Text style={styles.primaryBtnText}>Tự tạm tính (SP + OT)</Text>
+        </AnimatedPressable>
+        <AnimatedPressable
+          loading={busyAction === 'publish'}
+          disabled={busyAction !== null}
+          loadingColor="#FFFFFF"
+          loadingLabel="Đang phát hành..."
+          loadingTextStyle={styles.primaryBtnText}
+          onPress={() => void handlePublish()}
+          style={[styles.halfBtn, { backgroundColor: colors.successText }]}>
+          <Send size={15} color="#FFFFFF" />
+          <Text style={styles.primaryBtnText}>Phát hành & Gửi TB</Text>
+        </AnimatedPressable>
+      </View>
 
-          <Text style={[styles.bodyText, { color: colors.textSecondary }]}>
-            CB: {fmtVnd(p.baseSalary)} + PC: {fmtVnd(p.allowance)} + Sản lượng ({p.productionQty} sp):{' '}
-            <Text style={{ fontWeight: '800', color: colors.successText }}>{fmtVnd(p.productionAmount)}</Text> + OT ({p.otHours}h):{' '}
-            {fmtVnd(p.otAmount)}
-          </Text>
-          <Text style={[styles.netLine, { color: colors.accent }]}>
-            Thực lãnh: {fmtVnd(p.netSalary)}
-            {p.workerConfirmed ? '  ·  ✓ NV đã xác nhận' : ''}
-          </Text>
-          {p.workerFeedback ? (
-            <Text style={[styles.metaText, { color: colors.dangerText }]}>
-              Phản hồi NV: {p.workerFeedback}
+      <AnimatedPressable
+        loading={busyAction === 'export'}
+        disabled={busyAction !== null}
+        loadingColor={colors.accent}
+        loadingLabel="Đang xuất..."
+        loadingTextStyle={[styles.chipText, { color: colors.text }]}
+        onPress={() => void handleExport()}
+        style={[styles.secondaryBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
+        <Download size={15} color={colors.accent} />
+        <Text style={[styles.chipText, { color: colors.text }]}>
+          Xuất Excel bảng lương tháng {month}
+        </Text>
+      </AnimatedPressable>
+
+      <View style={[styles.summaryBox, { backgroundColor: colors.navySoft }]}>
+        <Text style={[styles.metaText, { color: colors.onSoftNavy }]}>
+          {displayPayslips.length} phiếu · Tiền công đoạn: {fmtVnd(totalProdAmt)} · Tổng thực lãnh:{' '}
+          <Text style={{ fontWeight: '900' }}>{fmtVnd(displayTotalNet)}</Text>
+        </Text>
+      </View>
+    </View>
+  );
+
+  const keyExtractor = useCallback((p: Payslip) => p.id, []);
+
+  const renderPayslipItem = useCallback(
+    ({ item: p }: { item: Payslip }) => (
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+        <View style={styles.cardTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>
+              {p.employeeCode} · {p.employeeName}
             </Text>
-          ) : null}
+            <Text style={[styles.metaText, { color: colors.textSecondary }]}>
+              {p.department} · {p.positionName}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View
+              style={[
+                styles.badge,
+                { backgroundColor: p.status === 'published' ? colors.successSoft : colors.warningSoft },
+              ]}>
+              <Text
+                style={[
+                  styles.badgeText,
+                  { color: p.status === 'published' ? colors.onSoftSuccess : colors.onSoftWarning },
+                ]}>
+                {p.status === 'published' ? 'Đã phát hành' : 'Tạm tính'}
+              </Text>
+            </View>
+            <AnimatedPressable onPress={() => openEdit(p)} style={[styles.miniBtn, { backgroundColor: colors.surfaceElevated }]}>
+              <Pencil size={14} color={colors.accent} />
+            </AnimatedPressable>
+          </View>
         </View>
-      ))}
+
+        <Text style={[styles.bodyText, { color: colors.textSecondary }]}>
+          CB: {fmtVnd(p.baseSalary)} + PC: {fmtVnd(p.allowance)} + Sản lượng ({p.productionQty} sp):{' '}
+          <Text style={{ fontWeight: '800', color: colors.successText }}>{fmtVnd(p.productionAmount)}</Text> + OT ({p.otHours}h):{' '}
+          {fmtVnd(p.otAmount)}
+        </Text>
+        <Text style={[styles.netLine, { color: colors.accent }]}>
+          Thực lãnh: {fmtVnd(p.netSalary)}
+          {p.workerConfirmed ? '  ·  ✓ NV đã xác nhận' : ''}
+        </Text>
+        {p.workerFeedback ? (
+          <Text style={[styles.metaText, { color: colors.dangerText }]}>
+            Phản hồi NV: {p.workerFeedback}
+          </Text>
+        ) : null}
+      </View>
+    ),
+    [colors, openEdit]
+  );
+
+  return (
+    <View style={styles.flexOne}>
+      <FlatList
+        data={displayPayslips}
+        keyExtractor={keyExtractor}
+        renderItem={renderPayslipItem}
+        ListHeaderComponent={payrollHeaderElement}
+        keyboardShouldPersistTaps="handled"
+        removeClippedSubviews={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        contentContainerStyle={styles.scrollBody}
+      />
 
       <Modal visible={Boolean(editing)} transparent animationType="fade" onRequestClose={() => setEditing(null)}>
         <View style={styles.modalOverlay}>
@@ -588,13 +767,20 @@ export function AdminPayrollView() {
               placeholderTextColor={colors.textMuted}
               style={[styles.input, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder, color: colors.text }]}
             />
-            <AnimatedPressable onPress={() => void saveEdit()} style={[styles.primaryBtn, { backgroundColor: colors.navy }]}>
+            <AnimatedPressable
+              loading={busyAction === 'saveEdit'}
+              disabled={busyAction !== null}
+              loadingColor="#FFFFFF"
+              loadingLabel="Đang lưu..."
+              loadingTextStyle={styles.primaryBtnText}
+              onPress={() => void saveEdit()}
+              style={[styles.primaryBtn, { backgroundColor: colors.navy }]}>
               <Text style={styles.primaryBtnText}>Lưu điều chỉnh</Text>
             </AnimatedPressable>
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -628,4 +814,6 @@ const styles = StyleSheet.create({
   netLine: { fontSize: 14, fontWeight: '900' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 18 },
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 10, maxWidth: 440, width: '100%', alignSelf: 'center' },
+  flexOne: { flex: 1 },
+  headerBlock: { gap: 12 },
 });
