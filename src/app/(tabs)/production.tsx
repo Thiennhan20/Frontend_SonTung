@@ -14,7 +14,12 @@ import { SegmentedControl, SegmentOption } from '@/components/segmented-control'
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { portalApi } from '@/core/api/endpoints';
 import { useAppStore } from '@/core/stores/app-store';
-import { ProductionLog, ProductionOperation, ProductionOrder } from '@/core/types';
+import {
+  ExternalOrderSyncStatus,
+  ProductionLog,
+  ProductionOperation,
+  ProductionOrder,
+} from '@/core/types';
 import { useAppTheme } from '@/theme/theme-context';
 
 type ProdSubTab = 'log' | 'approve' | 'orders' | 'catalog';
@@ -41,6 +46,7 @@ export default function ProductionScreen() {
 
   const [activeTab, setActiveTab] = useState<ProdSubTab>('log');
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
+  const [syncStatus, setSyncStatus] = useState<ExternalOrderSyncStatus | null>(null);
   const [operations, setOperations] = useState<ProductionOperation[]>([]);
   const [logs, setLogs] = useState<ProductionLog[]>([]);
   const [loading, setLoading] = useState(false);
@@ -65,11 +71,12 @@ export default function ProductionScreen() {
     setLoading(true);
     try {
       const [ordRes, opRes, logRes] = await Promise.all([
-        portalApi.getProductionOrders(),
+        portalApi.getProductionOrders({ refresh: true }),
         portalApi.getProductionOperations(),
         portalApi.getProductionLogs({ limit: 150 }),
       ]);
       setOrders(ordRes.orders);
+      setSyncStatus(ordRes.sync ?? null);
       setOperations(opRes.operations);
       setLogs(logRes.logs);
       setLoadedCode(sessionCode);
@@ -91,6 +98,7 @@ export default function ProductionScreen() {
       .then(([ordRes, opRes, logRes]) => {
         if (!active) return;
         setOrders(ordRes.orders);
+        setSyncStatus(ordRes.sync ?? null);
         setOperations(opRes.operations);
         setLogs(logRes.logs);
         setLoadedCode(sessionCode);
@@ -114,7 +122,10 @@ export default function ProductionScreen() {
   const refreshOrdersOnly = useCallback(() => {
     portalApi
       .getProductionOrders()
-      .then((res) => setOrders(res.orders))
+      .then((res) => {
+        setOrders(res.orders);
+        setSyncStatus(res.sync ?? null);
+      })
       .catch(() => {});
   }, []);
 
@@ -134,17 +145,6 @@ export default function ProductionScreen() {
     },
     [refreshOrdersOnly]
   );
-
-  const handleOrderSaved = useCallback((order: ProductionOrder) => {
-    setOrders((prev) => {
-      const exists = prev.some((o) => o.id === order.id);
-      return exists ? prev.map((o) => (o.id === order.id ? order : o)) : [order, ...prev];
-    });
-  }, []);
-
-  const handleOrderDeleted = useCallback((orderId: string) => {
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
-  }, []);
 
   const handleOperationSaved = useCallback((op: ProductionOperation) => {
     setOperations((prev) => {
@@ -233,10 +233,9 @@ export default function ProductionScreen() {
         {safeTab === 'orders' && (
           <ProductionOrdersManageView
             orders={activeOrders}
-            operations={activeOperations}
+            syncStatus={syncStatus}
             loading={effectiveLoading}
-            onOrderSaved={handleOrderSaved}
-            onOrderDeleted={handleOrderDeleted}
+            onReload={loadData}
           />
         )}
         {safeTab === 'catalog' && (

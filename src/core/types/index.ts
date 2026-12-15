@@ -408,6 +408,15 @@ export interface SentAnnouncement {
 export type ProductionCategory = 'may' | 'wash';
 export type ProductionOrderStatus = 'draft' | 'in_progress' | 'completed' | 'closed';
 
+export interface ExternalOrderSyncStatus {
+  ok: boolean;
+  fetchedAt: string | null;
+  count: number;
+  invalid: number;
+  stale: boolean;
+  error?: string;
+}
+
 export interface ProductionOperation {
   id: string;
   stt: number;
@@ -449,6 +458,9 @@ export interface ProductionOrder {
   dueDate: string;
   status: ProductionOrderStatus;
   note: string;
+  source?: 'manual' | 'external';
+  external?: Record<string, unknown> | null;
+  syncedAt?: string | null;
   createdByCode: string;
   createdByName: string;
   createdAt: string;

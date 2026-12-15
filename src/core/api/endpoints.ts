@@ -16,6 +16,7 @@ import {
   EmployeeTransfer,
   EnrichedAssignment,
   ExcelImportResult,
+  ExternalOrderSyncStatus,
   JobTitle,
   MealCategory,
   MealScanSummary,
@@ -957,13 +958,26 @@ export const portalApi = {
     }>(`/production/operations/import?${qs.toString()}`, formData);
   },
 
-  getProductionOrders: (params: { orderType?: ProductionCategory; status?: ProductionOrderStatus; q?: string } = {}) => {
+  getProductionOrders: (
+    params: {
+      orderType?: ProductionCategory;
+      status?: ProductionOrderStatus;
+      source?: 'external' | 'manual' | 'all';
+      refresh?: boolean;
+      q?: string;
+    } = {}
+  ) => {
     const qs = new URLSearchParams();
     if (params.orderType) qs.set('orderType', params.orderType);
     if (params.status) qs.set('status', params.status);
+    if (params.source) qs.set('source', params.source);
+    if (params.refresh) qs.set('refresh', 'true');
     if (params.q?.trim()) qs.set('q', params.q.trim());
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiRequest<{ ok: true; orders: ProductionOrder[] }>('GET', `/production/orders${suffix}`);
+    return apiRequest<{ ok: true; sync?: ExternalOrderSyncStatus; orders: ProductionOrder[] }>(
+      'GET',
+      `/production/orders${suffix}`
+    );
   },
 
   createProductionOrder: (payload: {
@@ -1047,9 +1061,10 @@ export const portalApi = {
     return apiRequest<{ ok: true; logs: ProductionLog[] }>('GET', `/production/logs${suffix}`);
   },
 
-  /** Bản demo: chọn đơn → Nhóm công đoạn → Công đoạn (danh mục JSON) rồi nhập số lượng */
+  /** Chọn đơn → Bộ phận (May/Wash) → Nhóm công đoạn → Công đoạn rồi nhập số lượng */
   createProductionLogByOperation: (payload: {
     orderId: string;
+    operationType?: ProductionCategory;
     groupCode: string;
     operationCode: string;
     workDate?: string;

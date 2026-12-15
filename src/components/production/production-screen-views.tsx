@@ -1,5 +1,4 @@
 import {
-  Check,
   CheckCircle2,
   ClipboardCheck,
   Download,
@@ -43,6 +42,7 @@ import { portalApi } from '@/core/api/endpoints';
 import { getOperationGroups } from '@/core/data/operation-groups';
 import { useAppStore } from '@/core/stores/app-store';
 import {
+  ExternalOrderSyncStatus,
   ProductionCategory,
   ProductionLog,
   ProductionOperation,
@@ -88,6 +88,21 @@ function logStatusMeta(
 
 
 
+function inferDefaultCategory(emp: { team?: string; department?: string } | null): ProductionCategory {
+  const raw = `${emp?.team ?? ''} ${emp?.department ?? ''}`.toLowerCase();
+  if (raw.includes('wash') || raw.includes('3d')) return 'wash';
+  return 'may';
+}
+
+function orderMatchesQuery(o: ProductionOrder, q: string): boolean {
+  if (!q) return true;
+  const extPo = typeof o.external?.po === 'string' ? o.external.po : '';
+  const extSku = typeof o.external?.sku === 'string' ? o.external.sku : '';
+  return [o.orderCode, o.styleCode, o.customerName, o.colorSpec, o.note, extPo, extSku].some((v) =>
+    (v ?? '').toLowerCase().includes(q)
+  );
+}
+
 // =========================================================================
 // 1. CÔNG NHÂN TỰ GHI NHẬN SẢN LƯỢNG (MAY / WASH)
 // =========================================================================
@@ -109,7 +124,9 @@ export function WorkerLogProductionView({
   const { colors, isDark } = useAppTheme();
   const { state, showToast } = useAppStore();
 
-  const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | ProductionCategory>('all');
+  const [workCategory, setWorkCategory] = useState<ProductionCategory>(() =>
+    inferDefaultCategory(state.currentEmployee)
+  );
   const [orderQuery, setOrderQuery] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [groupCode, setGroupCode] = useState('');
@@ -119,24 +136,29 @@ export function WorkerLogProductionView({
   const [submitting, setSubmitting] = useState(false);
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
 
-  // Đơn đang sản xuất, lọc theo loại May / Wash và ô tìm PS / mã đơn / mã hàng / khách hàng
+  // Đơn đang sản xuất (đơn từ API dùng chung cho cả May & Wash; đơn thủ công lọc đúng loại)
   const activeOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
     return orders.filter((o) => {
       if (o.status !== 'in_progress') return false;
-      if (orderTypeFilter !== 'all' && o.orderType !== orderTypeFilter) return false;
-      if (!q) return true;
-      return [o.orderCode, o.styleCode, o.customerName, o.colorSpec].some((v) => (v ?? '').toLowerCase().includes(q));
+      if (o.source === 'manual' && o.orderType !== workCategory) return false;
+      return orderMatchesQuery(o, q);
     });
-  }, [orders, orderTypeFilter, orderQuery]);
+  }, [orders, workCategory, orderQuery]);
 
   const activeOrder = useMemo(
     () => activeOrders.find((o) => o.id === selectedOrderId) ?? activeOrders[0] ?? null,
     [activeOrders, selectedOrderId]
   );
 
-  // Combobox 1 = NHÓM công đoạn (theo loại đơn May / Wash), combobox 2 = công đoạn của nhóm đó
-  const groups = useMemo(() => (activeOrder ? getOperationGroups(activeOrder.orderType) : []), [activeOrder]);
+  const effectiveCategory: ProductionCategory =
+    activeOrder?.source === 'manual' ? activeOrder.orderType : workCategory;
+
+  // Combobox 1 = NHÓM công đoạn (theo bộ phận May / Wash đã chọn), combobox 2 = công đoạn của nhóm đó
+  const groups = useMemo(
+    () => (activeOrder ? getOperationGroups(effectiveCategory) : []),
+    [activeOrder, effectiveCategory]
+  );
   const selectedGroup = groups.find((g) => g.code === groupCode) ?? null;
   const selectedOperation = selectedGroup?.operations.find((o) => o.code === operationCode) ?? null;
 
@@ -148,6 +170,13 @@ export function WorkerLogProductionView({
     () => (selectedGroup?.operations ?? []).map((o) => ({ value: o.code, label: o.name, sub: o.code })),
     [selectedGroup]
   );
+
+  const pickCategory = (cat: ProductionCategory) => {
+    haptics.light();
+    setWorkCategory(cat);
+    setGroupCode('');
+    setOperationCode('');
+  };
 
   const pickOrder = (id: string) => {
     haptics.light();
@@ -178,6 +207,7 @@ export function WorkerLogProductionView({
     try {
       const res = await portalApi.createProductionLogByOperation({
         orderId: activeOrder.id,
+        operationType: effectiveCategory,
         groupCode: selectedGroup.code,
         operationCode: selectedOperation.code,
         workDate: state.serverToday,
@@ -268,19 +298,18 @@ export function WorkerLogProductionView({
           </AnimatedPressable>
         </View>
 
-        {/* Tách riêng loại đơn hàng May / Wash */}
-        <Text style={[styles.label, { color: colors.textSecondary }]}>1. Loại đơn hàng (May / Wash)</Text>
+        {/* Chọn bộ phận May / Wash */}
+        <Text style={[styles.label, { color: colors.textSecondary }]}>1. Công đoạn thực hiện (May / Wash)</Text>
         <View style={styles.chipRow}>
           {[
-            { key: 'all' as const, label: 'Tất cả đơn đang chạy' },
-            { key: 'may' as const, label: 'Đơn May' },
-            { key: 'wash' as const, label: 'Đơn Wash' },
+            { key: 'may' as const, label: 'Công đoạn May' },
+            { key: 'wash' as const, label: 'Công đoạn Wash' },
           ].map((opt) => {
-            const active = orderTypeFilter === opt.key;
+            const active = workCategory === opt.key;
             return (
               <AnimatedPressable
                 key={opt.key}
-                onPress={() => setOrderTypeFilter(opt.key)}
+                onPress={() => pickCategory(opt.key)}
                 style={[
                   styles.chip,
                   {
@@ -288,6 +317,11 @@ export function WorkerLogProductionView({
                     borderColor: active ? colors.navy : colors.surfaceBorder,
                   },
                 ]}>
+                {opt.key === 'may' ? (
+                  <Scissors size={14} color={active ? colors.onNavy : colors.text} />
+                ) : (
+                  <Sparkles size={14} color={active ? colors.onNavy : colors.text} />
+                )}
                 <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>
                   {opt.label}
                 </Text>
@@ -296,13 +330,13 @@ export function WorkerLogProductionView({
           })}
         </View>
 
-        <Text style={[styles.label, { color: colors.textSecondary }]}>2. Tìm PS / mã đơn hàng rồi chọn đơn</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>2. Tìm PS / mã đơn / PO rồi chọn đơn</Text>
         <View style={[styles.searchRow, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
           <Search size={15} color={colors.textMuted} />
           <TextInput
             value={orderQuery}
             onChangeText={setOrderQuery}
-            placeholder="Nhập PS, mã đơn, mã hàng..."
+            placeholder="Nhập PS, PO, mã hàng, khách..."
             placeholderTextColor={colors.textMuted}
             autoCapitalize="characters"
             autoCorrect={false}
@@ -324,6 +358,7 @@ export function WorkerLogProductionView({
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
             {activeOrders.map((ord) => {
               const active = activeOrder?.id === ord.id;
+              const isExternal = ord.source !== 'manual';
               return (
                 <AnimatedPressable
                   key={ord.id}
@@ -339,10 +374,10 @@ export function WorkerLogProductionView({
                     <View
                       style={[
                         styles.typeTag,
-                        { backgroundColor: ord.orderType === 'may' ? colors.navy : '#0D9488' },
+                        { backgroundColor: isExternal ? '#4F46E5' : ord.orderType === 'may' ? colors.navy : '#0D9488' },
                       ]}>
                       <Text style={styles.typeTagText}>
-                        {ord.orderType === 'may' ? 'MAY' : 'WASH'}
+                        {isExternal ? 'MAY·WASH' : ord.orderType === 'may' ? 'MAY' : 'WASH'}
                       </Text>
                     </View>
                     <Text style={[styles.orderPillCode, { color: colors.text }]}>{ord.orderCode}</Text>
@@ -359,10 +394,10 @@ export function WorkerLogProductionView({
         {activeOrder && (
           <>
             <Text style={[styles.label, { color: colors.textSecondary }]}>
-              3. Nhóm công đoạn {activeOrder.orderType === 'may' ? 'May' : 'Wash'} ({groups.length})
+              3. Nhóm công đoạn {effectiveCategory === 'may' ? 'May' : 'Wash'} ({groups.length})
             </Text>
             <ComboSelect
-              label={`Chọn nhóm công đoạn ${activeOrder.orderType === 'may' ? 'May' : 'Wash'}`}
+              label={`Chọn nhóm công đoạn ${effectiveCategory === 'may' ? 'May' : 'Wash'}`}
               placeholder="-- Chọn nhóm --"
               options={groupOptions}
               value={groupCode}
@@ -761,387 +796,103 @@ export function ApproveProductionLogsView({
 }
 
 // =========================================================================
-// 3. QUẢN LÝ ĐƠN HÀNG TÁCH LOẠI MAY / WASH (KIỂU SEMWASH)
+// 3. DANH SÁCH ĐƠN HÀNG ĐỒNG BỘ TỪ API NGOÀI (DÙNG CHUNG MAY / WASH)
 // =========================================================================
-function OrderFormModal({
-  visible,
-  editingOrder,
-  operations,
-  onClose,
-  onSaved,
-}: {
-  visible: boolean;
-  editingOrder: ProductionOrder | null;
-  operations: ProductionOperation[];
-  onClose: () => void;
-  onSaved: (order: ProductionOrder) => void;
-}) {
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      {visible ? (
-        <OrderFormModalInner
-          key={editingOrder?.id ?? 'new-order'}
-          editingOrder={editingOrder}
-          operations={operations}
-          onClose={onClose}
-          onSaved={onSaved}
-        />
-      ) : null}
-    </Modal>
-  );
-}
-
-function OrderFormModalInner({
-  editingOrder,
-  operations,
-  onClose,
-  onSaved,
-}: {
-  editingOrder: ProductionOrder | null;
-  operations: ProductionOperation[];
-  onClose: () => void;
-  onSaved: (order: ProductionOrder) => void;
-}) {
-  const { colors } = useAppTheme();
-  const { showToast } = useAppStore();
-  const insets = useSafeAreaInsets();
-
-  const [orderType, setOrderType] = useState<ProductionCategory>(editingOrder?.orderType ?? 'may');
-  const [orderCode, setOrderCode] = useState(editingOrder?.orderCode ?? '');
-  const [styleCode, setStyleCode] = useState(editingOrder?.styleCode ?? '');
-  const [customerName, setCustomerName] = useState(editingOrder?.customerName ?? '');
-  const [department, setDepartment] = useState(editingOrder?.department ?? '');
-  const [targetQty, setTargetQty] = useState(editingOrder ? String(editingOrder.targetQty) : '');
-  const [status, setStatus] = useState<ProductionOrderStatus>(editingOrder?.status ?? 'in_progress');
-  const [note, setNote] = useState(editingOrder?.note ?? '');
-  const [selectedOpIds, setSelectedOpIds] = useState<string[]>(() =>
-    editingOrder
-      ? (editingOrder.operations.map((o) => o.operationId).filter(Boolean) as string[])
-      : []
-  );
-  const [submitting, setSubmitting] = useState(false);
-
-  const categoryOps = useMemo(
-    () => operations.filter((o) => o.category === orderType && o.isActive),
-    [operations, orderType]
-  );
-
-  const toggleOp = (id: string) => {
-    haptics.light();
-    setSelectedOpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const handleSave = async () => {
-    if (submitting) return;
-    const qty = Number(targetQty.replace(/[^\d]/g, '')) || 0;
-    if (!orderCode.trim() || qty <= 0) {
-      showToast('Nhập Mã đơn hàng và Số lượng > 0', 'warning');
-      return;
-    }
-    const chosenOps = categoryOps
-      .filter((o) => selectedOpIds.includes(o.id))
-      .map((o, i) => ({
-        operationId: o.id,
-        stt: o.stt || i + 1,
-        operationCode: o.code,
-        operationName: o.name,
-        unitPrice: o.unitPrice,
-        targetQty: qty,
-        note: o.note,
-      }));
-    if (chosenOps.length === 0) {
-      showToast(`Chọn ít nhất 1 công đoạn ${orderType === 'may' ? 'May' : 'Wash'}`, 'warning');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const payload = {
-        orderCode: orderCode.trim().toUpperCase(),
-        orderType,
-        styleCode: styleCode.trim(),
-        customerName: customerName.trim(),
-        department: department.trim(),
-        targetQty: qty,
-        status,
-        note: note.trim(),
-        operations: chosenOps,
-      };
-      const res = editingOrder
-        ? await portalApi.updateProductionOrder(editingOrder.id, payload)
-        : await portalApi.createProductionOrder(payload);
-      haptics.success();
-      showToast(res.message, 'success');
-      onSaved(res.order);
-      onClose();
-    } catch (err) {
-      haptics.error();
-      showToast('Lưu đơn hàng thất bại', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={[styles.modalScreen, { backgroundColor: colors.background }]}>
-        <View
-          style={[
-            styles.modalHeader,
-            { paddingTop: insets.top + 10, backgroundColor: colors.surface, borderBottomColor: colors.surfaceBorder },
-          ]}>
-          <View style={styles.modalBrand}>
-            <BrandLogo size={26} />
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
-              {editingOrder ? `Sửa Đơn hàng ${editingOrder.orderCode}` : 'Tạo Đơn hàng Sản xuất mới'}
-            </Text>
-          </View>
-          <Pressable onPress={onClose} hitSlop={10}>
-            <X size={20} color={colors.text} />
-          </Pressable>
-        </View>
-
-        <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
-          <Text style={[styles.label, { color: colors.text }]}>Loại đơn hàng (tách riêng) *</Text>
-          <View style={styles.chipRow}>
-            {(['may', 'wash'] as const).map((t) => {
-              const active = orderType === t;
-              return (
-                <AnimatedPressable
-                  key={t}
-                  onPress={() => {
-                    if (editingOrder) return;
-                    setOrderType(t);
-                    setSelectedOpIds([]);
-                  }}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.navy : colors.surface,
-                      borderColor: active ? colors.navy : colors.surfaceBorder,
-                    },
-                  ]}>
-                  <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>
-                    {t === 'may' ? 'Đơn hàng May' : 'Đơn hàng Wash'}
-                  </Text>
-                </AnimatedPressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.twoCol}>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Mã đơn hàng (PO) *</Text>
-              <TextInput
-                value={orderCode}
-                onChangeText={setOrderCode}
-                autoCapitalize="characters"
-                placeholder="VD: PO-MAY-2612"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Tổng SL chỉ tiêu *</Text>
-              <TextInput
-                value={targetQty}
-                onChangeText={setTargetQty}
-                keyboardType="number-pad"
-                placeholder="500"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-          </View>
-
-          <View style={styles.twoCol}>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Mã hàng / Style</Text>
-              <TextInput
-                value={styleCode}
-                onChangeText={setStyleCode}
-                placeholder="VD: ST-JEANS-882"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Khách hàng</Text>
-              <TextInput
-                value={customerName}
-                onChangeText={setCustomerName}
-                placeholder="Tên khách / đối tác"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-          </View>
-
-          <View style={styles.twoCol}>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Bộ phận / Chuyền</Text>
-              <TextInput
-                value={department}
-                onChangeText={setDepartment}
-                placeholder="VD: Xưởng 1 / Chuyền 05"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.text }]}>Ghi chú đơn hàng</Text>
-              <TextInput
-                value={note}
-                onChangeText={setNote}
-                placeholder="Ghi chú kỹ thuật..."
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder, color: colors.text }]}
-              />
-            </View>
-          </View>
-
-          <Text style={[styles.label, { color: colors.text }]}>Trạng thái đơn</Text>
-          <View style={styles.chipRow}>
-            {(
-              [
-                ['in_progress', 'Đang sản xuất'],
-                ['draft', 'Nháp'],
-                ['completed', 'Hoàn thành'],
-                ['closed', 'Đã đóng'],
-              ] as const
-            ).map(([k, lbl]) => {
-              const active = status === k;
-              return (
-                <AnimatedPressable
-                  key={k}
-                  onPress={() => setStatus(k)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.navy : colors.surface,
-                      borderColor: active ? colors.navy : colors.surfaceBorder,
-                    },
-                  ]}>
-                  <Text style={[styles.chipText, { color: active ? colors.onNavy : colors.text }]}>{lbl}</Text>
-                </AnimatedPressable>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.label, { color: colors.text }]}>
-            Chọn công đoạn {orderType === 'may' ? 'May' : 'Wash'} áp dụng ({selectedOpIds.length}) *
-          </Text>
-          <View style={[styles.pickerList, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
-            {categoryOps.map((op) => {
-              const checked = selectedOpIds.includes(op.id);
-              return (
-                <Pressable
-                  key={op.id}
-                  onPress={() => toggleOp(op.id)}
-                  style={[styles.opPickRow, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.surfaceBorder }]}>
-                  <View style={styles.opPickLeft}>
-                    <Text style={[styles.opPickName, { color: colors.text }]}>
-                      #{op.stt} · {op.code} — {op.name}
-                    </Text>
-                    <Text style={[styles.opPickMeta, { color: colors.textSecondary }]}>
-                      Đơn giá: {fmtVnd(op.unitPrice)}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.checkBox,
-                      { backgroundColor: checked ? colors.navy : 'transparent', borderColor: checked ? colors.navy : colors.surfaceBorder },
-                    ]}>
-                    {checked && <Check size={13} color={colors.onNavy} strokeWidth={3} />}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
-
-        <View
-          style={[
-            styles.modalFooter,
-            { paddingBottom: Math.max(14, insets.bottom), backgroundColor: colors.surface, borderTopColor: colors.surfaceBorder },
-          ]}>
-          <AnimatedPressable
-            disabled={submitting}
-            onPress={onClose}
-            style={[styles.footerBtn, { backgroundColor: colors.danger }]}>
-            <Text style={styles.primaryBtnText}>Hủy</Text>
-          </AnimatedPressable>
-          <AnimatedPressable
-            loading={submitting}
-            loadingColor={colors.onNavy}
-            loadingLabel="Đang lưu..."
-            loadingTextStyle={[styles.primaryBtnText, { color: colors.onNavy }]}
-            onPress={handleSave}
-            style={[styles.footerBtn, { backgroundColor: colors.navy }]}>
-            <Text style={[styles.primaryBtnText, { color: colors.onNavy }]}>Lưu Đơn hàng</Text>
-          </AnimatedPressable>
-        </View>
-      </KeyboardAvoidingView>
-  );
-}
-
 export function ProductionOrdersManageView({
   orders,
-  operations,
+  syncStatus,
   loading,
-  onOrderSaved,
-  onOrderDeleted,
+  onReload,
 }: {
   orders: ProductionOrder[];
-  operations: ProductionOperation[];
+  syncStatus: ExternalOrderSyncStatus | null;
   loading: boolean;
-  onOrderSaved: (order: ProductionOrder) => void;
-  onOrderDeleted: (orderId: string) => void;
+  onReload: () => Promise<void>;
 }) {
   const { colors } = useAppTheme();
-  const { showToast } = useAppStore();
-  const [filterType, setFilterType] = useState<'all' | ProductionCategory>('all');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
+  const [filterStatus, setFilterStatus] = useState<'all' | ProductionOrderStatus>('all');
+  const [orderQuery, setOrderQuery] = useState('');
   const [qrOrder, setQrOrder] = useState<ProductionOrder | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const visible = useMemo(
-    () => (filterType === 'all' ? orders : orders.filter((o) => o.orderType === filterType)),
-    [orders, filterType]
-  );
+  const visible = useMemo(() => {
+    const q = orderQuery.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (filterStatus !== 'all' && o.status !== filterStatus) return false;
+      return orderMatchesQuery(o, q);
+    });
+  }, [orders, filterStatus, orderQuery]);
 
-  const handleDeleteOrder = useCallback(
-    async (ord: ProductionOrder) => {
-      if (deletingId) return;
-      setDeletingId(ord.id);
-      try {
-        const res = await portalApi.deleteProductionOrder(ord.id);
-        haptics.warning();
-        showToast(res.message, 'info');
-        onOrderDeleted(ord.id);
-      } catch (err) {
-        showToast('Không xóa được đơn hàng', 'error', err instanceof ApiError ? err.message : 'Lỗi.');
-      } finally {
-        setDeletingId(null);
-      }
-    },
-    [deletingId, onOrderDeleted, showToast]
-  );
+  const isStale = Boolean(syncStatus?.stale);
+  const fetchedAt = syncStatus?.fetchedAt;
+  const syncTimeLabel = useMemo(() => {
+    if (!fetchedAt) return null;
+    try {
+      return new Date(fetchedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return null;
+    }
+  }, [fetchedAt]);
 
   const ordersHeaderElement = (
-    <View style={styles.toolbarRow}>
+    <View style={styles.listHeaderBlock}>
+      <View
+        style={[
+          styles.syncBanner,
+          {
+            backgroundColor: isStale ? colors.warningSoft : colors.navySoft,
+            borderColor: isStale ? colors.warning : colors.accent,
+          },
+        ]}>
+        <View style={styles.syncBannerText}>
+          <Text style={[styles.syncBannerTitle, { color: isStale ? colors.onSoftWarning : colors.onSoftNavy }]}>
+            {isStale
+              ? 'Đang dùng dữ liệu đơn hàng đã lưu (API tạm gián đoạn)'
+              : 'Đơn hàng đồng bộ tự động từ API · Dùng chung May & Wash'}
+          </Text>
+          <Text style={[styles.syncBannerSub, { color: isStale ? colors.onSoftWarning : colors.onSoftNavy }]}>
+            {isStale && syncStatus?.error
+              ? syncStatus.error
+              : `${orders.length} đơn hàng${syncTimeLabel ? ` · Cập nhật lúc ${syncTimeLabel}` : ''}`}
+          </Text>
+        </View>
+        <AnimatedPressable
+          loading={loading}
+          loadingColor={colors.onNavy}
+          onPress={() => void onReload()}
+          style={[styles.syncBtn, { backgroundColor: colors.navy }]}>
+          <RefreshCw size={14} color={colors.onNavy} />
+          <Text style={[styles.syncBtnText, { color: colors.onNavy }]}>Đồng bộ</Text>
+        </AnimatedPressable>
+      </View>
+
+      <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
+        <Search size={16} color={colors.textMuted} />
+        <TextInput
+          value={orderQuery}
+          onChangeText={setOrderQuery}
+          placeholder="Tìm PS, PO, khách hàng, mã hàng..."
+          placeholderTextColor={colors.textMuted}
+          style={[styles.searchInput, { color: colors.text }]}
+        />
+        {orderQuery ? (
+          <Pressable onPress={() => setOrderQuery('')} hitSlop={10} accessibilityLabel="Xóa tìm kiếm">
+            <X size={15} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
       <View style={styles.chipRow}>
         {[
           { k: 'all' as const, l: `Tất cả (${orders.length})` },
-          { k: 'may' as const, l: 'Đơn May' },
-          { k: 'wash' as const, l: 'Đơn Wash' },
+          { k: 'in_progress' as const, l: 'Đang SX' },
+          { k: 'draft' as const, l: 'Nháp' },
+          { k: 'completed' as const, l: 'Hoàn thành' },
         ].map((x) => {
-          const active = filterType === x.k;
+          const active = filterStatus === x.k;
           return (
             <AnimatedPressable
               key={x.k}
-              onPress={() => setFilterType(x.k)}
+              onPress={() => setFilterStatus(x.k)}
               style={[
                 styles.chip,
                 { backgroundColor: active ? colors.navy : colors.surface, borderColor: active ? colors.navy : colors.surfaceBorder },
@@ -1151,16 +902,6 @@ export function ProductionOrdersManageView({
           );
         })}
       </View>
-
-      <AnimatedPressable
-        onPress={() => {
-          setEditingOrder(null);
-          setModalOpen(true);
-        }}
-        style={[styles.addBtn, { backgroundColor: colors.navy }]}>
-        <Plus size={16} color={colors.onNavy} />
-        <Text style={[styles.addBtnText, { color: colors.onNavy }]}>Tạo đơn hàng</Text>
-      </AnimatedPressable>
     </View>
   );
 
@@ -1169,6 +910,8 @@ export function ProductionOrdersManageView({
   const renderOrderItem = useCallback(
     ({ item: ord }: { item: ProductionOrder }) => {
       const meta = orderStatusMeta(ord.status, colors);
+      const isExternal = ord.source !== 'manual';
+      const poText = typeof ord.external?.po === 'string' && ord.external.po ? ord.external.po : ord.note;
       return (
         <View
           style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
@@ -1178,9 +921,11 @@ export function ProductionOrdersManageView({
                 <View
                   style={[
                     styles.typeTag,
-                    { backgroundColor: ord.orderType === 'may' ? colors.navy : '#0D9488' },
+                    { backgroundColor: isExternal ? '#4F46E5' : ord.orderType === 'may' ? colors.navy : '#0D9488' },
                   ]}>
-                  <Text style={styles.typeTagText}>{ord.orderType === 'may' ? 'MAY' : 'WASH'}</Text>
+                  <Text style={styles.typeTagText}>
+                    {isExternal ? 'MAY·WASH' : ord.orderType === 'may' ? 'MAY' : 'WASH'}
+                  </Text>
                 </View>
                 <Text style={[styles.cardTitle, { color: colors.text }]}>{ord.orderCode}</Text>
                 <View style={[styles.statusBadge, { backgroundColor: meta.bg }]}>
@@ -1191,6 +936,17 @@ export function ProductionOrdersManageView({
                 Mã hàng: {ord.styleCode || '—'} · Khách: {ord.customerName || '—'} · SL đơn:{' '}
                 <Text style={{ fontWeight: '800' }}>{ord.targetQty}</Text>
               </Text>
+              {(ord.colorSpec || poText || ord.dueDate) ? (
+                <Text style={[styles.logNote, { color: colors.textMuted }]}>
+                  {[
+                    ord.colorSpec ? `Màu: ${ord.colorSpec}` : '',
+                    poText ? (poText.startsWith('PO') ? poText : `PO ${poText}`) : '',
+                    ord.dueDate ? `Giao: ${ord.dueDate}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              ) : null}
             </View>
             <View style={styles.empActions}>
               <AnimatedPressable
@@ -1198,54 +954,28 @@ export function ProductionOrdersManageView({
                 style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
                 <QrCode size={15} color={colors.accent} />
               </AnimatedPressable>
-              <AnimatedPressable
-                onPress={() => {
-                  setEditingOrder(ord);
-                  setModalOpen(true);
-                }}
-                style={[styles.miniIconBtn, { backgroundColor: colors.surfaceElevated }]}>
-                <Pencil size={15} color={colors.accent} />
-              </AnimatedPressable>
-              <AnimatedPressable
-                loading={deletingId === ord.id}
-                disabled={Boolean(deletingId)}
-                loadingColor={colors.dangerText}
-                onPress={() => void handleDeleteOrder(ord)}
-                style={[styles.miniIconBtn, { backgroundColor: colors.dangerSoft }]}>
-                <Trash2 size={15} color={colors.dangerText} />
-              </AnimatedPressable>
             </View>
           </View>
 
-          {/* Progress bar */}
-          <View style={[styles.progressTrack, { backgroundColor: colors.surfaceBorder }]}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${ord.progressPct}%`, backgroundColor: colors.accent },
-              ]}
-            />
-          </View>
-          <Text style={[styles.logNote, { color: colors.textMuted }]}>
-            Tiến độ duyệt: {ord.progressPct}% · Tổng giá trị đã duyệt: {fmtVnd(ord.totalApprovedAmount)}
-          </Text>
-
-          {ord.operations.map((op) => (
-            <View
-              key={op.id}
-              style={[styles.opSummaryLine, { backgroundColor: colors.surfaceElevated }]}>
-              <Text style={[styles.opSummaryName, { color: colors.text }]} numberOfLines={1}>
-                #{op.stt} · {op.operationCode} — {op.operationName}
+          {ord.operations.length > 0 && (
+            <>
+              <View style={[styles.progressTrack, { backgroundColor: colors.surfaceBorder }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${ord.progressPct}%`, backgroundColor: colors.accent },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.logNote, { color: colors.textMuted }]}>
+                Tiến độ duyệt: {ord.progressPct}% · Tổng giá trị đã duyệt: {fmtVnd(ord.totalApprovedAmount)}
               </Text>
-              <Text style={[styles.opSummaryQty, { color: colors.accent }]}>
-                {op.approvedQty}/{op.targetQty} ({fmtVnd(op.unitPrice)})
-              </Text>
-            </View>
-          ))}
+            </>
+          )}
         </View>
       );
     },
-    [colors, deletingId, handleDeleteOrder]
+    [colors]
   );
 
   return (
@@ -1259,11 +989,11 @@ export function ProductionOrdersManageView({
           loading ? (
             <View style={styles.loadingStateRow}>
               <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={[styles.emptyHint, { color: colors.textMuted }]}>Đang tải danh sách đơn hàng...</Text>
+              <Text style={[styles.emptyHint, { color: colors.textMuted }]}>Đang đồng bộ danh sách đơn hàng...</Text>
             </View>
           ) : (
             <Text style={[styles.emptyHint, { color: colors.textMuted }]}>
-              Chưa có đơn hàng nào.
+              Không có đơn hàng phù hợp.
             </Text>
           )
         }
@@ -1274,23 +1004,17 @@ export function ProductionOrdersManageView({
         contentContainerStyle={styles.scrollBody}
       />
 
-      <OrderFormModal
-        visible={modalOpen}
-        editingOrder={editingOrder}
-        operations={operations}
-        onClose={() => setModalOpen(false)}
-        onSaved={onOrderSaved}
-      />
-
       <Modal visible={Boolean(qrOrder)} transparent animationType="fade" onRequestClose={() => setQrOrder(null)}>
         <Pressable style={styles.qrBackdrop} onPress={() => setQrOrder(null)}>
           <View style={[styles.qrCard, { backgroundColor: colors.surface, borderColor: colors.surfaceBorder }]}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>
-              Mã QR Đơn {qrOrder?.orderType === 'may' ? 'May' : 'Wash'}: {qrOrder?.orderCode}
+              Mã QR Đơn hàng: {qrOrder?.orderCode}
             </Text>
             <QrBadge value={`ST_PROD|${qrOrder?.orderCode ?? ''}`} size={180} />
             <Text style={[styles.logSub, { color: colors.textSecondary, textAlign: 'center' }]}>
-              {qrOrder?.styleCode} · SL {qrOrder?.targetQty} · {qrOrder?.operations.length ?? 0} công đoạn
+              {[qrOrder?.styleCode, qrOrder?.customerName, qrOrder ? `SL ${qrOrder.targetQty}` : '']
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
           </View>
         </Pressable>
@@ -1806,6 +1530,12 @@ const styles = StyleSheet.create({
   opSummaryLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, gap: 8 },
   opSummaryName: { flex: 1, fontSize: 12, fontWeight: '600' },
   opSummaryQty: { fontSize: 11.5, fontWeight: '800' },
+  syncBanner: { borderRadius: 14, borderWidth: 1, padding: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  syncBannerText: { flex: 1, gap: 2 },
+  syncBannerTitle: { fontSize: 12.5, fontWeight: '800' },
+  syncBannerSub: { fontSize: 11.5, fontWeight: '600' },
+  syncBtn: { minHeight: 34, paddingHorizontal: 10, borderRadius: 9, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  syncBtnText: { fontSize: 12, fontWeight: '800' },
   qrBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   qrCard: { borderRadius: 18, borderWidth: 1, padding: 20, alignItems: 'center', gap: 14, width: '100%', maxWidth: 320 },
   searchBox: { minHeight: 42, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
