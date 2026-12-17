@@ -23,6 +23,7 @@ import {
   MealSelection,
   MealShiftId,
   NotificationTargetType,
+  OrdersPaginationMeta,
   OtOrder,
   OtShiftPreset,
   Payslip,
@@ -33,6 +34,9 @@ import {
   ProductionOperation,
   ProductionOrder,
   ProductionOrderStatus,
+  ProductionSummaryResponse,
+  ProductionSummaryStatus,
+  ProductionWorkMode,
   ResolvedMealInfo,
   ScanLogEntry,
   SentAnnouncement,
@@ -965,6 +969,10 @@ export const portalApi = {
       source?: 'external' | 'manual' | 'all';
       refresh?: boolean;
       q?: string;
+      searchMode?: 'all' | 'ps';
+      page?: number;
+      pageSize?: number;
+      includeExternal?: boolean;
     } = {}
   ) => {
     const qs = new URLSearchParams();
@@ -973,11 +981,19 @@ export const portalApi = {
     if (params.source) qs.set('source', params.source);
     if (params.refresh) qs.set('refresh', 'true');
     if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (params.searchMode) qs.set('searchMode', params.searchMode);
+    if (params.page !== undefined) qs.set('page', String(params.page));
+    if (params.pageSize !== undefined) qs.set('pageSize', String(params.pageSize));
+    if (params.includeExternal !== undefined) {
+      qs.set('includeExternal', params.includeExternal ? 'true' : 'false');
+    }
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return apiRequest<{ ok: true; sync?: ExternalOrderSyncStatus; orders: ProductionOrder[] }>(
-      'GET',
-      `/production/orders${suffix}`
-    );
+    return apiRequest<{
+      ok: true;
+      sync?: ExternalOrderSyncStatus;
+      pagination?: OrdersPaginationMeta;
+      orders: ProductionOrder[];
+    }>('GET', `/production/orders${suffix}`);
   },
 
   createProductionOrder: (payload: {
@@ -1065,6 +1081,7 @@ export const portalApi = {
   createProductionLogByOperation: (payload: {
     orderId: string;
     operationType?: ProductionCategory;
+    workMode?: ProductionWorkMode;
     groupCode: string;
     operationCode: string;
     workDate?: string;
@@ -1084,6 +1101,23 @@ export const portalApi = {
 
   deleteProductionLog: (id: string) =>
     apiRequest<{ ok: true; message: string }>('DELETE', `/production/logs/${encodeURIComponent(id)}`),
+
+  getProductionSummary: (
+    params: {
+      scope?: 'mine' | 'all';
+      status?: ProductionSummaryStatus;
+      from?: string;
+      to?: string;
+    } = {}
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.scope) qs.set('scope', params.scope);
+    if (params.status) qs.set('status', params.status);
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<ProductionSummaryResponse>('GET', `/production/summary${suffix}`);
+  },
 
   reviewProductionLog: (
     id: string,

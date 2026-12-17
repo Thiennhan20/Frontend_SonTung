@@ -1,9 +1,9 @@
 import { Redirect } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
+import { AppBrandHeader } from '@/components/app-brand-header';
 import { AdminEmployeesView } from '@/components/admin/admin-employees-view';
 import {
   AdminNotificationsView,
@@ -12,8 +12,6 @@ import {
 import { AdminPositionsView } from '@/components/admin/admin-positions-view';
 import { AdminTitlesView } from '@/components/admin/admin-titles-view';
 import { AdminTransfersView } from '@/components/admin/admin-transfers-view';
-import { BrandLogo } from '@/components/brand-logo';
-import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { useAppStore } from '@/core/stores/app-store';
 import { useAppTheme } from '@/theme/theme-context';
 
@@ -21,8 +19,7 @@ type AdminSubTab = 'employees' | 'transfers' | 'notify' | 'payroll' | 'positions
 
 export default function AdminScreen() {
   const { colors } = useAppTheme();
-  const { state, isAdmin, hasPermission } = useAppStore();
-  const insets = useSafeAreaInsets();
+  const { isAdmin, hasPermission } = useAppStore();
 
   const canNotify = isAdmin || hasPermission('notify:send');
   const canPayroll = isAdmin || hasPermission('payroll:manage');
@@ -53,31 +50,7 @@ export default function AdminScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View
-        style={[
-          styles.stickyHeader,
-          {
-            paddingTop: insets.top + 10,
-            backgroundColor: colors.background,
-            borderBottomColor: colors.surfaceBorder,
-          },
-        ]}>
-        <View style={styles.topRow}>
-          <View style={styles.titleBlock}>
-            <BrandLogo size={30} />
-            <View>
-              <Text style={[styles.pageTitle, { color: colors.text }]}>
-                {isAdmin ? 'Quản trị Nhân sự & Điều hành' : 'Thông báo & Phiếu lương'}
-              </Text>
-              <Text style={[styles.pageSub, { color: colors.textSecondary }]}>
-                {state.employees.length} nhân viên · {state.departments.length} bộ phận ·{' '}
-                {state.jobTitles.length} chức vụ
-              </Text>
-            </View>
-          </View>
-          <ThemeToggleButton compact />
-        </View>
-
+      <AppBrandHeader>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -106,7 +79,7 @@ export default function AdminScreen() {
             );
           })}
         </ScrollView>
-      </View>
+      </AppBrandHeader>
 
       <View style={styles.tabStage}>
         {safeTab === 'employees' && isAdmin && <AdminEmployeesView />}
@@ -122,19 +95,6 @@ export default function AdminScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  stickyHeader: {
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    maxWidth: 680,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  titleBlock: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  pageTitle: { fontSize: 16.5, fontWeight: '800' },
-  pageSub: { fontSize: 11.5, fontWeight: '500' },
   tabStrip: { gap: 7, paddingVertical: 2 },
   tabPill: {
     paddingHorizontal: 13,

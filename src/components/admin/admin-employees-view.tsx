@@ -1338,7 +1338,7 @@ export function AdminEmployeesView() {
             ]}>
             <FileSpreadsheet size={15} color={colors.onSoftNavy} />
             <Text style={[styles.excelBtnText, { color: colors.onSoftNavy }]}>
-              Nhập / File mẫu (1.000+ NV)
+              Nhập / File mẫu
             </Text>
           </AnimatedPressable>
         </View>

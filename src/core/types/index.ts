@@ -406,7 +406,57 @@ export interface SentAnnouncement {
 }
 
 export type ProductionCategory = 'may' | 'wash';
+export type ProductionWorkMode = 'production' | 'rework';
+export type ProductionSummaryStatus = 'valid' | 'approved' | 'pending';
 export type ProductionOrderStatus = 'draft' | 'in_progress' | 'completed' | 'closed';
+
+export interface ProductionSummaryOperation {
+  orderType: ProductionCategory;
+  operationCode: string;
+  operationName: string;
+  operationGroupCode: string;
+  operationGroupName: string;
+  workMode: ProductionWorkMode;
+  quantity: number;
+  logCount: number;
+  latestWorkDate: string;
+}
+
+export interface ProductionSummaryOrder {
+  orderId: string;
+  orderCode: string;
+  psCode: string;
+  styleCode: string;
+  customerName: string;
+  productName: string;
+  unitName: string;
+  colorSpec: string;
+  po: string;
+  artName: string;
+  totalQty: number;
+  latestWorkDate: string;
+  operations: ProductionSummaryOperation[];
+}
+
+export interface ProductionSummaryResponse {
+  ok: true;
+  scope: 'mine' | 'all';
+  status: ProductionSummaryStatus;
+  from: string | null;
+  to: string | null;
+  grandTotalQty: number;
+  orderCount: number;
+  operationLineCount: number;
+  orders: ProductionSummaryOrder[];
+}
+
+export interface OrdersPaginationMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
 
 export interface ExternalOrderSyncStatus {
   ok: boolean;
@@ -458,6 +508,11 @@ export interface ProductionOrder {
   dueDate: string;
   status: ProductionOrderStatus;
   note: string;
+  psCode?: string;
+  po?: string;
+  productName?: string;
+  unitName?: string;
+  artName?: string;
   source?: 'manual' | 'external';
   external?: Record<string, unknown> | null;
   syncedAt?: string | null;
@@ -477,7 +532,14 @@ export interface ProductionLog {
   /** null khi phiếu được ghi theo Nhóm → Công đoạn (bản demo) */
   orderOpId: string | null;
   orderCode: string;
+  psCode?: string;
+  styleCode?: string;
+  customerName?: string;
+  colorSpec?: string;
+  po?: string;
+  unitName?: string;
   orderType: ProductionCategory;
+  workMode?: ProductionWorkMode;
   operationCode: string;
   operationName: string;
   operationGroupCode?: string;
@@ -500,7 +562,14 @@ export interface ProductionLog {
 
 export interface PayslipBreakdownItem {
   orderCode: string;
+  psCode?: string;
+  styleCode?: string;
+  customerName?: string;
+  colorSpec?: string;
+  po?: string;
+  unitName?: string;
   orderType: ProductionCategory;
+  workMode?: ProductionWorkMode;
   operationCode: string;
   operationName: string;
   unitPrice: number;

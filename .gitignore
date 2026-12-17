@@ -25,11 +25,14 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+*.log
 
 # OS
 .DS_Store
 Thumbs.db
 *.pem
+*.crt
+*.pfx
 
 # local env files
 .env
@@ -39,8 +42,10 @@ Thumbs.db
 # typescript
 *.tsbuildinfo
 
-example
-
 # generated native folders
 /ios
 /android
+# @generated expo skills start
+.agents/skills/expo-sqlite
+.claude/skills/expo-sqlite
+# @generated expo skills end

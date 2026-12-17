@@ -17,14 +17,12 @@ import {
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
-import { BrandLogo } from '@/components/brand-logo';
+import { AppBrandHeader } from '@/components/app-brand-header';
 import { NotificationsModal } from '@/components/notifications/notifications-modal';
 import { MyPayslipsModal } from '@/components/payroll/my-payslips-modal';
 import { PositionDetailModal } from '@/components/position-detail-modal';
-import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { SHOW_MEAL_QR_UI } from '@/core/config/features';
 import { formatIsoDate } from '@/core/data/seed';
 import { getCategoryLabel, resolveEmployeeMeal } from '@/core/rules/meal-rules';
@@ -49,7 +47,6 @@ export default function HomeScreen() {
   } = useAppStore();
   const { unreadNotificationCount } = useUnreadNotificationCount();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
 
   const [detailTarget, setDetailTarget] = useState<EnrichedAssignment | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
@@ -87,59 +84,15 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <AppBrandHeader onOpenNotifications={() => setNotifyOpen(true)} />
       <ScrollView
         contentContainerStyle={[
           styles.content,
           {
-            paddingTop: insets.top + 12,
+            paddingTop: 14,
             paddingBottom: 28,
           },
         ]}>
-        {/* Brand Header */}
-        <View style={styles.headerRow}>
-          <BrandLogo
-            size={40}
-            showWordmark
-            subtitle={`${currentEmployee?.name ?? 'Nhân viên'} (${empCode})`}
-          />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <AnimatedPressable
-              onPress={() => setNotifyOpen(true)}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 12,
-                backgroundColor: colors.surface,
-                borderWidth: 1,
-                borderColor: colors.surfaceBorder,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
-              <Bell size={18} color={colors.accent} />
-              {unreadNotificationCount > 0 && (
-                <View
-                  style={{
-                    position: 'absolute',
-                    top: -4,
-                    right: -4,
-                    minWidth: 18,
-                    height: 18,
-                    borderRadius: 9,
-                    backgroundColor: colors.danger,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 4,
-                  }}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>
-                    {unreadNotificationCount}
-                  </Text>
-                </View>
-              )}
-            </AnimatedPressable>
-            <ThemeToggleButton compact />
-          </View>
-        </View>
-
         {state.permissionsRevoked && (
           <View
             style={{
@@ -715,12 +668,6 @@ const styles = StyleSheet.create({
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
   },
   positionCard: {
     borderRadius: 18,

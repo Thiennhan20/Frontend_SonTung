@@ -259,7 +259,7 @@ function MyPayslipsModalInner({ onClose }: { onClose: () => void }) {
                               key={`${b.orderCode}-${b.operationCode}-${idx}`}
                               style={[styles.breakdownRow, { borderBottomColor: colors.surfaceBorder }]}>
                               <Text style={[styles.bLeft, { color: colors.text }]} numberOfLines={1}>
-                                {b.orderCode} · {b.operationName}
+                                {b.psCode ? `PS ${b.psCode}` : b.orderCode} · {b.operationName}
                               </Text>
                               <Text style={[styles.bRight, { color: colors.textSecondary }]}>
                                 {b.quantity} × {fmtVnd(b.unitPrice)} ={' '}

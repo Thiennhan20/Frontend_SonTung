@@ -1,15 +1,13 @@
 import { Plus, Search, X } from 'lucide-react-native';
 import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
-import { BrandLogo } from '@/components/brand-logo';
+import { AppBrandHeader } from '@/components/app-brand-header';
 import { OtConfirmPinModal } from '@/components/overtime/ot-confirm-pin-modal';
 import { OtFormModal } from '@/components/overtime/ot-form-modal';
 import { SegmentedControl, SegmentOption } from '@/components/segmented-control';
 import { SwipeableOtCard } from '@/components/swipeable-ot-card';
-import { ThemeToggleButton } from '@/components/theme-toggle-button';
 import { summarizeOtOrders } from '@/core/rules/ot-rules';
 import { useAppStore } from '@/core/stores/app-store';
 import { OtOrder, OtWorkerConfirm } from '@/core/types';
@@ -40,7 +38,6 @@ export default function OvertimeScreen() {
     confirmOtWorker,
     approveOtLevel,
   } = useAppStore();
-  const insets = useSafeAreaInsets();
 
   const [filter, setFilter] = useState<OtFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -128,30 +125,7 @@ export default function OvertimeScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View
-        style={[
-          styles.stickyHeader,
-          {
-            paddingTop: insets.top + 10,
-            backgroundColor: colors.background,
-            borderBottomColor: colors.surfaceBorder,
-          },
-        ]}>
-        <View style={styles.topRow}>
-          <View style={styles.titleBlock}>
-            <BrandLogo size={30} />
-            <View>
-              <Text style={[styles.pageTitle, { color: colors.text }]}>OT Application · Tăng ca</Text>
-              <Text style={[styles.pageSub, { color: colors.textSecondary }]}>
-                {canCreate
-                  ? 'Vuốt phải để Xóa · Bấm Confirm nhập PIN'
-                  : 'Đơn tăng ca của bạn · Bấm Confirm nhập PIN để ký'}
-              </Text>
-            </View>
-          </View>
-          <ThemeToggleButton compact />
-        </View>
-
+      <AppBrandHeader>
         <View
           style={[
             styles.searchBox,
@@ -176,7 +150,7 @@ export default function OvertimeScreen() {
         </View>
 
         <SegmentedControl options={FILTER_OPTIONS} value={filter} onChange={setFilter} />
-      </View>
+      </AppBrandHeader>
 
       <FlatList
         data={filteredOrders}
@@ -299,35 +273,6 @@ export default function OvertimeScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-  },
-  stickyHeader: {
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    gap: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    maxWidth: 680,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  titleBlock: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  pageTitle: {
-    fontSize: 16.5,
-    fontWeight: '800',
-  },
-  pageSub: {
-    fontSize: 11.5,
-    fontWeight: '500',
   },
   searchBox: {
     minHeight: 46,

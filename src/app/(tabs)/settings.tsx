@@ -8,13 +8,13 @@ import {
   Moon,
   RotateCcw,
   Sun,
+  UserCircle2,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedPressable } from '@/components/animated-pressable';
-import { BrandLogo } from '@/components/brand-logo';
+import { AppBrandHeader } from '@/components/app-brand-header';
 import { PositionDetailModal } from '@/components/position-detail-modal';
 import { ChangePasswordModal, ChangePinModal } from '@/components/security-modals';
 import { PERMISSION_LABELS } from '@/core/rules/org-rules';
@@ -41,7 +41,6 @@ export default function SettingsScreen() {
     refreshBootstrap,
   } = useAppStore();
   const isSyncing = useSyncStatus();
-  const insets = useSafeAreaInsets();
   const [detailTarget, setDetailTarget] = useState<EnrichedAssignment | null>(null);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -59,12 +58,13 @@ export default function SettingsScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <AppBrandHeader />
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 12, paddingBottom: 32 },
+          { paddingTop: 14, paddingBottom: 32 },
         ]}>
-        {/* Profile Header + Assigned Positions */}
+        {/* Profile + Assigned Positions */}
         <View
           style={[
             styles.card,
@@ -73,11 +73,12 @@ export default function SettingsScreen() {
               borderColor: colors.surfaceBorder,
             },
           ]}>
-          <BrandLogo
-            size={44}
-            showWordmark
-            subtitle={`${currentEmployee?.name ?? ''} · ${currentEmployee?.code ?? ''}`}
-          />
+          <View style={styles.subHeader}>
+            <UserCircle2 size={18} color={colors.accent} />
+            <Text style={[styles.profileHeading, { color: colors.text }]}>
+              Hồ sơ & Vị trí công tác
+            </Text>
+          </View>
 
           <View style={[styles.profileMeta, { backgroundColor: colors.surfaceElevated }]}>
             <View style={styles.profileRow}>
@@ -330,6 +331,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  profileHeading: {
+    fontSize: 14.5,
+    fontWeight: '800',
   },
   subTitle: {
     fontSize: 13,
