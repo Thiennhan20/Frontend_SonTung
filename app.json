@@ -20,7 +20,11 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": true
+      "predictiveBackGestureEnabled": true,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "output": "single",
@@ -56,11 +60,22 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
+    "owner": "sontung-portal",
     "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
       "eas": {
-        "projectId": "c0b70584-ae4e-4f82-a741-454808f768c7"
+        "projectId": "8b08e938-0cad-4afc-b886-44be5fec51af"
       }
     },
-    "owner": "phongnguyenngoc"
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/8b08e938-0cad-4afc-b886-44be5fec51af"
+    }
   }
 }
